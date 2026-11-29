@@ -42,3 +42,9 @@ Sources: [Gree IR implementation](https://github.com/crankyoldgit/IRremoteESP826
 ## Up/down swing mode fix
 
 The right-hand swing button (the LCD's bottom-right airflow symbol) now cycles **ten supported Gree IR position codes**, instead of toggling 0/1: hold → full auto sweep → five fixed angles (highest to lowest) → upper/middle/lower partial sweeps → hold. Each press immediately updates the louver graphic and transmits the full state to the IR emitter. The bottom-left LCD glyph is left/right swing and is no longer accidentally tied to the up/down state. The right-hand LCD glyph can also be tapped to advance the setting. The position codes follow IRremoteESP8266's Gree protocol; exact YAP1F7 AC acceptance remains unverified on the physical unit.
+
+## Horizontal swing fix
+
+The left-hand button now cycles **seven Gree horizontal states** (stop/hold, automatic sweep, far left, left, centre, right, far right). The left LCD symbol changes its illuminated directional rays for each setting and displays the selected position in a toast. Tapping the left LCD glyph also cycles through the states. Each selection is encoded as a different value in byte 4's upper nibble while retaining the separate vertical swing setting.
+
+**Hardware limitation:** Not all wall-mounted Gree units have motorized left/right louvers. The YAP1F7 remote may show horizontal options even when the air conditioner ignores them. IR payloads are based on published Gree protocols and are not yet verified against this specific indoor AC unit.

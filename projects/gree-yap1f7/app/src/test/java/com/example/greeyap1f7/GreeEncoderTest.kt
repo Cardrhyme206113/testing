@@ -53,6 +53,34 @@ class GreeEncoderTest {
         }
     }
 
+
+    @Test fun sevenHorizontalSwingSettingsAreEncodedDistinctly() {
+        // 0 = stop, 1 = auto, 2..6 = five fixed left/right angles.
+        val codes = listOf(0, 1, 2, 3, 4, 5, 6)
+        val packets = codes.map { code ->
+            GreeEncoder.encode(GreeEncoder.State(power = true, swingH = code, swingV = 1), true)
+        }
+        assertEquals(7, packets.map { (it.bytes[4] shr 4) and 0x7 }.distinct().size)
+        packets.forEachIndexed { i, tx ->
+            val b = tx.bytes
+            assertEquals(codes[i], (b[4] shr 4) and 0x7)
+            assertEquals(1, b[4] and 0xF) // vertical settings preserved
+            val sum = (10 + (0..3).sumOf { b[it] and 0xF } +
+                (4..6).sumOf { b[it] shr 4 }) and 0xF
+            assertEquals(sum, b[7] shr 4)
+            assertEquals(38_000, tx.frequency)
+        }
+    }
+
+    @Test fun horizontalSwingSelectionDoesNotAlterVerticalSelection() {
+        for (horizontal in 0..6) {
+            val tx = GreeEncoder.encode(GreeEncoder.State(power = true, swingH = horizontal, swingV = 11), true)
+            assertEquals(horizontal, (tx.bytes[4] shr 4) and 0x7)
+            assertEquals(11, tx.bytes[4] and 0xF)
+            assertEquals(1, (tx.bytes[0] shr 6) and 1)
+        }
+    }
+
     @Test fun checksumUsesPublishedNibbleSums() {
         val t = GreeEncoder.encode(
             GreeEncoder.State(power = true, mode = 1, temp = 20, timerOff = 90),
