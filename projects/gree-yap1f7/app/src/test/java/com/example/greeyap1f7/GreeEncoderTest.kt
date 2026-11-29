@@ -33,6 +33,26 @@ class GreeEncoderTest {
         assertNotEquals(y1.bytes[2], y2.bytes[2])
     }
 
+
+    @Test fun tenVerticalSwingSettingsHaveDistinctPackedCommands() {
+        val positions = listOf(0, 1, 2, 3, 4, 5, 6, 11, 9, 7)
+        val encoded = positions.map { code ->
+            GreeEncoder.encode(GreeEncoder.State(power = true, swingV = code), true)
+        }
+        assertEquals(positions.size, encoded.map { it.bytes[4] and 0x0F }.distinct().size)
+        for ((i, candidate) in encoded.withIndex()) {
+            val code = positions[i]
+            assertEquals(code, candidate.bytes[4] and 0x0F)
+            val isAuto = code in setOf(1, 7, 9, 11)
+            assertEquals(if (isAuto) 1 else 0, (candidate.bytes[0] shr 6) and 1)
+            // New packets keep the standard Gree checksum valid.
+            val bytes = candidate.bytes
+            val checksum = (10 + (0..3).sumOf { bytes[it] and 15 } +
+                (4..6).sumOf { bytes[it] shr 4 }) and 15
+            assertEquals(checksum, bytes[7] shr 4)
+        }
+    }
+
     @Test fun checksumUsesPublishedNibbleSums() {
         val t = GreeEncoder.encode(
             GreeEncoder.State(power = true, mode = 1, temp = 20, timerOff = 90),

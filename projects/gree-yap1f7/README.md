@@ -38,3 +38,7 @@ Sources: [Gree IR implementation](https://github.com/crankyoldgit/IRremoteESP826
 
 - The SVG control geometry remains 1:2; the casing finish is now painted as a continuous full-screen gradient for taller and wider phones, with no hard horizontal or vertical panel seam.
 - Every app launch defaults to **Power OFF** (the last temperature, mode, and other settings remain cached). Launching does **not** send an IR command.
+
+## Up/down swing mode fix
+
+The right-hand swing button (the LCD's bottom-right airflow symbol) now cycles **ten supported Gree IR position codes**, instead of toggling 0/1: hold → full auto sweep → five fixed angles (highest to lowest) → upper/middle/lower partial sweeps → hold. Each press immediately updates the louver graphic and transmits the full state to the IR emitter. The bottom-left LCD glyph is left/right swing and is no longer accidentally tied to the up/down state. The right-hand LCD glyph can also be tapped to advance the setting. The position codes follow IRremoteESP8266's Gree protocol; exact YAP1F7 AC acceptance remains unverified on the physical unit.
