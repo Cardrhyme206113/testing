@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         picker=new Spinner(this); controls.addView(picker,new LinearLayout.LayoutParams(0,-2,1));
         resolution=new Spinner(this);controls.addView(resolution);
         resolution.setAdapter(adapter(Arrays.asList("640 × 480","320 × 240","1280 × 720")));
-        start=new Button(this);start.setText("Start");controls.addView(start);
+        start=new Button(this);start.setText("Start");start.setEnabled(false);controls.addView(start);
         Button copy=new Button(this);copy.setText("Copy log");controls.addView(copy);
         root.addView(controls);
         LinearLayout options=new LinearLayout(this);options.setGravity(Gravity.CENTER_VERTICAL);
@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){}
         });
         picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> a,View v,int p,long id){if(!running)status.setText(pairs.get(p).toString());}
+            public void onItemSelected(AdapterView<?> a,View v,int p,long id){if(!running && p>=0 && p<pairs.size())status.setText(pairs.get(p).toString());}
             public void onNothingSelected(AdapterView<?> a){}
         });
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else discover();
