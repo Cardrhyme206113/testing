@@ -4,7 +4,7 @@ on:
     branches: [stereo-camera-test]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -25,3 +25,13 @@ jobs:
           name: StereoProbe-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Publish direct APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk StereoProbe.apk
+          if gh release view stereo-probe-v0.1 >/dev/null 2>&1; then
+            gh release upload stereo-probe-v0.1 StereoProbe.apk --clobber
+          else
+            gh release create stereo-probe-v0.1 StereoProbe.apk --target "$GITHUB_SHA" --title "Stereo Probe v0.1" --notes "Android Camera2 diagnostic test APK."
+          fi
