@@ -185,7 +185,7 @@ public class MainActivity extends Activity {
             return;
         }
         int g=++generation;running=true;start.setText("Stop");picker.setEnabled(false);resolution.setEnabled(false);mode.setEnabled(false);
-        int[] indices=(captureMode==BOTH||captureMode==ALTERNATE)?new int[]{0,1}:new int[]{captureMode-1};
+        int[] indices=(captureMode==BOTH||captureMode==ALTERNATE)?new int[]{0,1}:(captureMode==B_ONLY?new int[]{1}:new int[]{0});
         Arrays.fill(greenReported,false);
         try{
             Size s=size(p,captureMode);names[0]=p.a;names[1]=p.b;optics[0]=p.fa;optics[1]=p.fb;
