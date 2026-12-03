@@ -37,7 +37,13 @@ public class MainActivity extends Activity {
     float wideRatio;
     boolean zoomWide;
     int zoomSequence;
-    Button depthShot, flashRef;
+    Button depthShot, flashRef, flashLiveButton;
+    boolean liveFlash, liveStarted;
+    int liveFrames;
+    long liveLastMs;
+    FlashMath.Live liveMap;
+    FlashMath.Average flashAverage;
+    static final int FLASH_SAMPLES=7;
     static final int FLASH_MODE=5, F_OFF_A=4,F_ON=5,F_OFF_B=6,F_WORK=7;
     boolean flashMode, wideReady;
     volatile int flashToken;
@@ -114,11 +120,20 @@ public class MainActivity extends Activity {
         switchLens=new Button(this);switchLens.setText("Try ultrawide");switchLens.setVisibility(View.GONE);options.addView(switchLens,1);
         switchLens.setOnClickListener(v->{if(zoomSession!=null&&shotStage==NO_SHOT)requestZoom(!zoomWide,generation);});
         depthShot=new Button(this);depthShot.setText("Depth shot");depthShot.setVisibility(View.GONE);options.addView(depthShot,2);
-        depthShot.setOnClickListener(v->{if(flashMode)beginFlash();else beginDepth();});
+        depthShot.setOnClickListener(v->{if(flashMode)beginFlash(false);else beginDepth();});
         root.addView(options);
         flashRef=new Button(this);flashRef.setText("Set 50 cm reference");flashRef.setVisibility(View.GONE);
         flashRef.setOnClickListener(v->setFlashReference());
-        root.addView(flashRef);
+        LinearLayout flashRow=new LinearLayout(this);
+        flashRow.addView(flashRef,new LinearLayout.LayoutParams(0,-2,1));
+        flashLiveButton=new Button(this);flashLiveButton.setText("Live flash");flashLiveButton.setVisibility(View.GONE);
+        flashLiveButton.setOnClickListener(v->{
+            if(liveFlash){
+                abortFlash(generation,"Live stopped. Tap Live flash again to capture a fresh reference.");
+            }else beginFlash(true);
+        });
+        flashRow.addView(flashLiveButton,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(flashRow);
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(0);
         for(int i=0;i<2;i++){views[i]=new FrameView(this);panes.addView(views[i],new LinearLayout.LayoutParams(0,-1,1));}
         root.addView(panes,new LinearLayout.LayoutParams(-1,0,1));
@@ -240,7 +255,10 @@ public class MainActivity extends Activity {
                 switchLens.setVisibility(flashMode?View.GONE:View.VISIBLE);switchLens.setEnabled(false);
                 depthShot.setText(flashMode?"Flash shot":"Depth shot");
                 trimLabel.setVisibility(flashMode?View.GONE:View.VISIBLE);trim.setVisibility(flashMode?View.GONE:View.VISIBLE);
-                if(flashMode){flashRef.setVisibility(View.VISIBLE);flashRef.setEnabled(false);}
+                if(flashMode){
+                    flashRef.setVisibility(View.VISIBLE);flashRef.setEnabled(false);
+                    flashLiveButton.setVisibility(View.VISIBLE);flashLiveButton.setEnabled(false);
+                }
                 depthShot.setVisibility(View.VISIBLE);depthShot.setEnabled(false);
                 matched.setVisibility(View.GONE);
             }
@@ -361,7 +379,7 @@ public class MainActivity extends Activity {
                     if(flashMode&&shotStage==NO_SHOT&&!wideReady&&expected.equals(active)){
                         Integer ae=result.get(CaptureResult.CONTROL_AE_STATE);
                         if(++settle>=5&&(ae==null||ae==CaptureResult.CONTROL_AE_STATE_CONVERGED||settle>=16)){
-                            wideReady=true;depthShot.setEnabled(true);
+                            wideReady=true;depthShot.setEnabled(true);flashLiveButton.setEnabled(true);
                             status.setText("Ultrawide ready. Brace the phone, then tap Flash shot.");
                         }
                     }
@@ -382,9 +400,23 @@ public class MainActivity extends Activity {
                 final int w=im.getWidth(),h=im.getHeight(),rs=y.getRowStride(),ps=y.getPixelStride();
                 final ByteBuffer plane=y.getBuffer();
                 final int base=plane.position();
-                byte[] gray=new byte[w*h];
-                for(int row=0;row<h;row++)for(int x=0;x<w;x++) gray[row*w+x]=plane.get(base+row*rs+x*ps);
-                GrayFrame f=new GrayFrame(w,h,gray,im.getTimestamp());
+                final GrayFrame f;
+                if(flashCapture(captureStage)){
+                    // Box downsampling trades unused spatial detail for better low-light signal.
+                    int step=Math.max(1,(w+239)/240),ow=w/step,oh=h/step;
+                    byte[] gray=new byte[ow*oh];
+                    for(int row=0;row<oh;row++)for(int x=0;x<ow;x++){
+                        int sum=0;
+                        for(int j=0;j<step;j++)for(int k=0;k<step;k++)
+                            sum+=plane.get(base+(row*step+j)*rs+(x*step+k)*ps)&255;
+                        gray[row*ow+x]=(byte)((sum+step*step/2)/(step*step));
+                    }
+                    f=new GrayFrame(ow,oh,gray,im.getTimestamp());
+                }else{
+                    byte[] gray=new byte[w*h];
+                    for(int row=0;row<h;row++)for(int x=0;x<w;x++)gray[row*w+x]=plane.get(base+row*rs+x*ps);
+                    f=new GrayFrame(w,h,gray,im.getTimestamp());
+                }
                 ui.post(()->{
                     if(g!=generation||shotStage!=captureStage
                             ||(flashCapture(captureStage)&&token!=flashToken))return;
@@ -398,21 +430,23 @@ public class MainActivity extends Activity {
         }catch(Exception e){if(g==generation)Log.w("StereoProbe","YUV frame error",e);}
     }
     static boolean flashCapture(int stage){return stage>=F_OFF_A&&stage<=F_OFF_B;}
-    void beginFlash(){
+    void beginFlash(boolean live){
         if(!flashMode||!wideReady||zoomSession==null||shotStage!=NO_SHOT)return;
         final int g=generation,token=++flashToken;
         flashMap=null;flashRef.setEnabled(false);depthShot.setEnabled(false);
+        liveFlash=live;liveStarted=false;liveFrames=0;liveMap=null;
+        flashLiveButton.setText(live?"Stop live":"Live flash");flashLiveButton.setEnabled(live);
         flashA=null;flashOn=null;metaA=null;metaOn=null;
         views[1].setVisibility(View.VISIBLE);views[1].reset("Hold still…",0);
         flashRequest(F_OFF_A,g);
         ui.postDelayed(()->{
-            if(g==generation&&token==flashToken&&flashCapture(shotStage))
+            if(g==generation&&token==flashToken&&flashCapture(shotStage)&&!liveStarted)
                 abortFlash(g,"Timed out waiting for a verified ultrawide flash pair. Copy log.");
         },3600);
     }
     void flashRequest(int stage,int g){
         if(g!=generation)return;
-        shotStage=stage;shotImages.clear();flashResults.clear();
+        shotStage=stage;shotImages.clear();flashResults.clear();flashAverage=null;
         final int seq=++zoomSequence;
         final boolean on=stage==F_ON;
         final int lamp=on?CaptureRequest.FLASH_MODE_TORCH:CaptureRequest.FLASH_MODE_OFF;
@@ -451,7 +485,7 @@ public class MainActivity extends Activity {
                 }
             },ui);
             if(on)ui.postDelayed(()->{
-                if(g==generation&&seq==zoomSequence&&shotStage==F_ON)
+                if(g==generation&&seq==zoomSequence&&shotStage==F_ON&&!liveStarted)
                     abortFlash(g,"Torch capture timed out or switched away from the ultrawide.");
             },1400);
         }catch(Exception e){abortFlash(g,"Torch request failed: "+e);}
@@ -460,6 +494,8 @@ public class MainActivity extends Activity {
         if(g!=generation)return;
         ++flashToken;shotStage=NO_SHOT;
         flashA=null;flashOn=null;metaA=null;metaOn=null;flashResults.clear();shotImages.clear();
+        flashAverage=null;liveFlash=false;liveStarted=false;liveMap=null;
+        flashLiveButton.setText("Live flash");flashLiveButton.setEnabled(wideReady);
         views[1].reset("No flash result",0);
         requestZoom(true,g); // restores unlocked torch-off preview; request failure closes the camera
         if(g==generation){status.setText(message);log(message);}
@@ -468,9 +504,15 @@ public class MainActivity extends Activity {
         FlashMeta meta=flashResults.get(ts);
         GrayFrame frame=shotImages.get(ts);
         if(g!=generation||meta==null||frame==null)return;
-        flashResults.clear();shotImages.clear();
-        if(shotStage==F_OFF_A){flashA=frame;metaA=meta;flashRequest(F_ON,g);return;}
-        if(!meta.matches(metaA)){abortFlash(g,"Exposure changed with the torch; comparison rejected.");return;}
+        flashResults.remove(ts);shotImages.remove(ts);
+        if(shotStage==F_OFF_A&&metaA==null)metaA=meta;
+        if(metaA==null||!meta.matches(metaA)){abortFlash(g,"Exposure changed during the capture; comparison rejected.");return;}
+        if(shotStage==F_ON&&liveFlash){showLiveFlash(frame,g);return;}
+        if(flashAverage==null)flashAverage=new FlashMath.Average(frame);
+        if(!flashAverage.add(frame))return;
+        if(flashAverage.count<FLASH_SAMPLES)return;
+        frame=flashAverage.finish();
+        if(shotStage==F_OFF_A){flashA=frame;flashRequest(F_ON,g);return;}
         if(shotStage==F_ON){flashOn=frame;metaOn=meta;flashRequest(F_OFF_B,g);return;}
         if(shotStage!=F_OFF_B||flashA==null||flashOn==null)return;
         final GrayFrame a=flashA,b=flashOn,c=frame;
@@ -479,7 +521,7 @@ public class MainActivity extends Activity {
         requestZoom(true,g); // turn the lamp off and release the locks before any processing
         if(g!=generation)return;
         double gap=(c.time-a.time)/1e6;
-        if(a.time>=b.time||b.time>=c.time||gap>1600){
+        if(a.time>=b.time||b.time>=c.time||gap>2500){
             abortFlash(g,"Flash frames arrived too far apart. Retry on a steady surface.");return;
         }
         final int rot=views[0].rotation,token=flashToken;
@@ -489,7 +531,7 @@ public class MainActivity extends Activity {
                 FlashMath.Map map=FlashMath.estimate(a,b,c,exposure.exposure*1e-6*exposure.iso/100.0);
                 ui.post(()->{
                     if(g!=generation||token!=flashToken)return;
-                    shotStage=NO_SHOT;depthShot.setEnabled(true);flashMap=map;
+                    shotStage=NO_SHOT;depthShot.setEnabled(true);flashLiveButton.setEnabled(true);flashMap=map;
                     flashRef.setEnabled(map.failure==null&&map.center>0);
                     views[1].setMap(map.rgb,map.w,map.h,rot,"Flash proximity");
                     String summary=map.failure!=null?map.failure:
@@ -498,6 +540,29 @@ public class MainActivity extends Activity {
                 });
             }catch(RuntimeException e){ui.post(()->abortFlash(g,"Flash processing failed: "+e));}
         },"FlashDepth").start();
+    }
+    void showLiveFlash(GrayFrame frame,int g){
+        if(flashA==null)return;
+        if(liveMap==null){
+            liveMap=new FlashMath.Live(flashA);
+            liveStarted=true;
+            watchLiveFlash(g,flashToken);
+            status.setText("Live torch return • keep phone still • gray = no reliable signal");
+            log("Live ultrawide torch confirmed");
+        }
+        liveLastMs=SystemClock.elapsedRealtime();
+        int[] pixels=liveMap.update(frame);
+        if(pixels==null)return;
+        views[1].setMap(pixels,liveMap.w,liveMap.h,views[0].rotation,"Live proximity");
+        liveFrames++;
+    }
+    void watchLiveFlash(int g,int token){
+        ui.postDelayed(()->{
+            if(g!=generation||token!=flashToken||!liveStarted)return;
+            if(SystemClock.elapsedRealtime()-liveLastMs>1100)
+                abortFlash(g,"Live stopped: no verified ultrawide torch frames.");
+            else watchLiveFlash(g,token);
+        },1250);
     }
     String flashDistance(){
         return flashMap!=null&&flashMap.center>0&&flashReference>0?
@@ -614,7 +679,10 @@ public class MainActivity extends Activity {
             double af=views[0].fps(),bf=views[1].fps();
             stats.setText((captureMode==BOTH||captureMode==ALTERNATE)?String.format(Locale.US,"A %.1f / B %.1f FPS | Δ %s",af,bf,dt):
                     String.format(Locale.US,"%s %.1f FPS",captureMode==ONE_OUTPUT?"Logical":captureMode==1?"A":"B",captureMode==B_ONLY?bf:af));
-            if(captureMode==ONE_OUTPUT){ui.postDelayed(this,1000);return;}
+            if(captureMode==ONE_OUTPUT){
+                if(liveStarted){stats.setText(liveFrames+" map FPS");liveFrames=0;}
+                ui.postDelayed(this,1000);return;
+            }
             boolean aGreen=views[0].isGreen(),bGreen=views[1].isGreen();
             for(int i=0;i<2;i++)if((i==0?aGreen:bGreen)&&!greenReported[i]){
                 greenReported[i]=true;log("Camera "+names[i]+" produced consecutive flat green frames.");
@@ -632,6 +700,8 @@ public class MainActivity extends Activity {
         ++generation;running=false;zoomSession=null;zoomDevice=null;
         shotStage=NO_SHOT;mainShot=null;shotImages.clear();shotResults.clear();
         flashResults.clear();flashA=null;flashOn=null;metaA=null;metaOn=null;
+        flashAverage=null;liveFlash=false;liveStarted=false;liveMap=null;
+        flashLiveButton.setVisibility(View.GONE);flashLiveButton.setText("Live flash");
         ++flashToken;wideReady=false;flashMap=null;flashReference=0;flashRef.setVisibility(View.GONE);
         flashRef.setText("Set 50 cm reference");
         trimLabel.setVisibility(View.VISIBLE);trim.setVisibility(View.VISIBLE);
@@ -660,7 +730,8 @@ public class MainActivity extends Activity {
         }
         synchronized void setMap(int[] pixels,int w,int h,int r,String name){
             label=name; rotation=r; zoom=1;
-            bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);bmp.setPixels(pixels,0,w,0,0,w,h);invalidate();
+            if(bmp==null||bmp.getWidth()!=w||bmp.getHeight()!=h)bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            bmp.setPixels(pixels,0,w,0,0,w,h);invalidate();
         }
         synchronized boolean isGreen(){return greenFrames>=5;}
         synchronized void frame(Image im,int g){
@@ -723,6 +794,59 @@ public class MainActivity extends Activity {
                 LINEAR[i]=(float)(v<.081?v/4.5:Math.pow((v+.099)/1.099,1/.45));
             }
         }
+        static final class Average {
+            final int w,h; final int[] sum;
+            int count;long time;
+            Average(GrayFrame f){w=f.w;h=f.h;sum=new int[w*h];}
+            boolean add(GrayFrame f){
+                if(f.w!=w||f.h!=h||(count>0&&f.time<=time))return false;
+                for(int i=0;i<sum.length;i++)sum[i]+=f.y[i]&255;
+                time=f.time;count++;return true;
+            }
+            GrayFrame finish(){
+                byte[] y=new byte[sum.length];
+                for(int i=0;i<y.length;i++)y[i]=(byte)((sum[i]+count/2)/count);
+                return new GrayFrame(w,h,y,time);
+            }
+        }
+        static final class Live {
+            final int w,h,x0,y0; final GrayFrame off;
+            final float[] filtered;
+            final int[] rgb;
+            int frames;
+            long ts;
+            double white=.06;
+            Live(GrayFrame baseline){
+                off=baseline;w=Math.max(1,(int)(off.w*CROP));h=Math.max(1,(int)(off.h*CROP));
+                x0=(off.w-w)/2;y0=(off.h-h)/2;
+                filtered=new float[w*h];rgb=new int[w*h];
+            }
+            int[] update(GrayFrame on){
+                if(on.w!=off.w||on.h!=off.h||(frames>0&&on.time<=ts))return null;
+                ts=on.time;frames++;
+                int[] hist=new int[64];
+                int valid=0;
+                for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+                    int idx=y*w+x,p=(y+y0)*off.w+x+x0;
+                    int fg=on.y[p]&255,bg=off.y[p]&255;
+                    if(fg>=230||bg>=225){filtered[idx]=0;continue;}
+                    float value=LINEAR[fg]-LINEAR[bg],old=filtered[idx];
+                    // Temporal smoothing for weak signals; large scene changes react faster.
+                    filtered[idx]=frames==1?value:old+(Math.abs(value-old)>.04f?.68f:.24f)*(value-old);
+                    if(filtered[idx]>=.0018f){
+                        valid++;hist[Math.min(63,(int)(filtered[idx]*128))]++;
+                    }
+                }
+                if(valid>0){
+                    int i=0,c=0,rank=(valid*9+9)/10;
+                    for(;i<63;i++){c+=hist[i];if(c>=rank)break;}
+                    double target=Math.max(.009,(i+.5)/128);
+                    white=frames==1?target:Math.max(.009,.95*white+.05*target);
+                }
+                for(int i=0;i<rgb.length;i++)rgb[i]=filtered[i]<.0018f?UNKNOWN:heat(Math.min(1,Math.sqrt(filtered[i]/white)));
+                return rgb;
+            }
+        }
         static class Map {
             final int[] rgb;final int w,h;final float center;final double coverage;final String failure;
             Map(int[] rgb,int w,int h,float center,double coverage,String failure){
@@ -749,10 +873,10 @@ public class MainActivity extends Activity {
                 if(center)centerTotal++;
                 int change=Math.abs(offA-offB);
                 if(change>10){motion++;continue;}
-                if(change>6||on>=230||offA>=225||offB>=225||on-Math.max(offA,offB)<5)continue;
+                if(change>6||on>=230||offA>=225||offB>=225||on-Math.max(offA,offB)<3)continue;
                 // Approximate inverse camera curve. These are ISP luma frames, not linear RAW.
                 float delta=LINEAR[on]-(LINEAR[offA]+LINEAR[offB])/2;
-                if(delta<.0035f)continue;
+                if(delta<.0017f)continue;
                 values[i]=delta;used++;peak=Math.max(peak,delta);
                 if(center)centerSample[centerUsed++]=(float)(delta/gain);
             }
