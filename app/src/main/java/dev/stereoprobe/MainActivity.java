@@ -36,6 +36,16 @@ public class MainActivity extends Activity {
     float wideRatio;
     boolean zoomWide;
     int zoomSequence;
+    Button depthShot;
+    static final int NO_SHOT=0, SHOT_MAIN=1, SHOT_WIDE=2, SHOT_WORK=3;
+    volatile int shotStage;
+    GrayFrame mainShot;
+    final LinkedHashMap<Long,GrayFrame> shotImages=new LinkedHashMap<>();
+    final LinkedHashMap<Long,Integer> shotResults=new LinkedHashMap<>();
+    static final class GrayFrame {
+        final int w,h; final byte[] y; final long time;
+        GrayFrame(int w,int h,byte[] y,long time){this.w=w;this.h=h;this.y=y;this.time=time;}
+    }
     final boolean[] greenReported = new boolean[2];
     TextView status, stats, trimLabel;
     CheckBox matched;
@@ -84,7 +94,9 @@ public class MainActivity extends Activity {
         mode=new Spinner(this,Spinner.MODE_DIALOG);mode.setPrompt("Choose streams to test");
         mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only", "Alternate A/B", "One output: lens switch"))); options.addView(mode,0);
         switchLens=new Button(this);switchLens.setText("Try ultrawide");switchLens.setVisibility(View.GONE);options.addView(switchLens,1);
-        switchLens.setOnClickListener(v->{if(zoomSession!=null)requestZoom(!zoomWide,generation);});
+        switchLens.setOnClickListener(v->{if(zoomSession!=null&&shotStage==NO_SHOT)requestZoom(!zoomWide,generation);});
+        depthShot=new Button(this);depthShot.setText("Depth shot");depthShot.setVisibility(View.GONE);options.addView(depthShot,2);
+        depthShot.setOnClickListener(v->beginDepth());
         root.addView(options);
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(0);
         for(int i=0;i<2;i++){views[i]=new FrameView(this);panes.addView(views[i],new LinearLayout.LayoutParams(0,-1,1));}
@@ -197,6 +209,8 @@ public class MainActivity extends Activity {
                 wideRatio=ratios.getLower();
                 views[1].setVisibility(View.GONE);
                 switchLens.setVisibility(View.VISIBLE);switchLens.setEnabled(false);
+                depthShot.setVisibility(View.VISIBLE);depthShot.setEnabled(false);
+                matched.setVisibility(View.GONE);
             }
             log("Opening "+p+" at "+s+" | Mode: "+mode.getSelectedItem());status.setText("Opening "+p+" at "+s);
             synchronized(times){Arrays.fill(times,0);}
@@ -287,7 +301,7 @@ public class MainActivity extends Activity {
             Range<Integer> range=fps(zoomDevice.getId());
             if(range!=null)one.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,range);
             zoomWide=wide;
-            switchLens.setText(wide?"Try main":"Try ultrawide");switchLens.setEnabled(true);
+            switchLens.setText(wide?"Try main":"Try ultrawide");switchLens.setEnabled(shotStage==NO_SHOT);depthShot.setEnabled(shotStage==NO_SHOT);
             status.setText("Requested zoom "+ratio+"×; waiting for active lens ID");
             log("One output request zoom "+ratio+" expected physical ID "+expected);
             zoomSession.setRepeatingRequest(one.build(),new CameraCaptureSession.CaptureCallback(){
@@ -298,7 +312,14 @@ public class MainActivity extends Activity {
                     String active=result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
                     Float actual=result.get(CaptureResult.CONTROL_ZOOM_RATIO);
                     String state="Requested "+ratio+"× | Reported "+actual+"× | Active lens "+(active==null?"not reported":active);
-                    if(!state.equals(lastState)){lastState=state;status.setText(state);log(state);}
+                    if(!state.equals(lastState)){lastState=state;if(shotStage==NO_SHOT)status.setText(state);log(state);}
+                    Long ts=result.get(CaptureResult.SENSOR_TIMESTAMP);
+                    int stage=shotStage;
+                    if(ts!=null&&expected.equals(active)&&((stage==SHOT_MAIN&&!wide)||(stage==SHOT_WIDE&&wide))){
+                        shotResults.put(ts,seq);
+                        while(shotResults.size()>8)shotResults.remove(shotResults.keySet().iterator().next());
+                        matchShot(ts,g);
+                    }
                     if(!confirmed&&expected.equals(active)){
                         confirmed=true;log("Matched physical ID "+active+" after "+(SystemClock.elapsedRealtime()-started)+" ms");
                     }
@@ -309,11 +330,110 @@ public class MainActivity extends Activity {
     void readFrame(ImageReader reader,int i,int g){
         try(Image im=reader.acquireLatestImage()){
             if(im==null||g!=generation)return;
+            if(i==0&&(shotStage==SHOT_MAIN||shotStage==SHOT_WIDE)){
+                final Image.Plane y=im.getPlanes()[0];
+                final int w=im.getWidth(),h=im.getHeight(),rs=y.getRowStride(),ps=y.getPixelStride();
+                final ByteBuffer plane=y.getBuffer();
+                final int base=plane.position();
+                byte[] gray=new byte[w*h];
+                for(int row=0;row<h;row++)for(int x=0;x<w;x++) gray[row*w+x]=plane.get(base+row*rs+x*ps);
+                GrayFrame f=new GrayFrame(w,h,gray,im.getTimestamp());
+                ui.post(()->{
+                    if(g!=generation||(shotStage!=SHOT_MAIN&&shotStage!=SHOT_WIDE))return;
+                    shotImages.put(f.time,f);
+                    while(shotImages.size()>8)shotImages.remove(shotImages.keySet().iterator().next());
+                    matchShot(f.time,g);
+                });
+            }
             views[i].frame(im,g);
             if(g==generation)synchronized(times){times[i]=im.getTimestamp();}
         }catch(Exception e){if(g==generation)Log.w("StereoProbe","YUV frame error",e);}
     }
+    void beginDepth(){
+        if(zoomSession==null||shotStage!=NO_SHOT)return;
+        int g=generation;
+        mainShot=null;shotImages.clear();shotResults.clear();
+        shotStage=SHOT_MAIN;
+        views[1].setVisibility(View.VISIBLE);views[1].reset("Capturing stereo pair",0);
+        status.setText("Hold phone and scene still. Capturing main, then ultrawide…");
+        requestZoom(false,g);
+        ui.postDelayed(()->{
+            if(g==generation&&(shotStage==SHOT_MAIN||shotStage==SHOT_WIDE)){
+                shotStage=NO_SHOT;mainShot=null;shotImages.clear();shotResults.clear();
+                switchLens.setEnabled(true);depthShot.setEnabled(true);
+                status.setText("No timestamp-matched frame from expected lens. Retry with phone held still.");
+                log("Depth capture timeout");
+            }
+        },3800);
+    }
+    void matchShot(long ts,int g){
+        GrayFrame frame=shotImages.get(ts);
+        Integer seq=shotResults.get(ts);
+        if(g!=generation||seq==null||seq!=zoomSequence||frame==null)return;
+        shotImages.clear();shotResults.clear();
+        if(shotStage==SHOT_MAIN){
+            mainShot=frame;shotStage=SHOT_WIDE;
+            requestZoom(true,g);
+            return;
+        }
+        if(shotStage!=SHOT_WIDE||mainShot==null)return;
+        GrayFrame a=mainShot,b=frame;
+        mainShot=null;shotStage=SHOT_WORK;
+        double gap=(b.time-a.time)/1e6;
+        if(gap<=0||gap>900){
+            shotStage=NO_SHOT;switchLens.setEnabled(true);depthShot.setEnabled(true);
+            status.setText("Rejected pair: invalid or excessive exposure gap.");log("Rejected exposure gap "+gap+" ms");return;
+        }
+        status.setText(String.format(Locale.US,"Matched lenses • %.0f ms between sensor timestamps • processing…",gap));
+        final float extra=(trim.getProgress()-50)/100f;
+        try{
+            Lens la=lens(names[0],a),lb=lens(names[1],b);
+            float[] pa=cc(names[0]).get(CameraCharacteristics.LENS_POSE_TRANSLATION);
+            float[] pb=cc(names[1]).get(CameraCharacteristics.LENS_POSE_TRANSLATION);
+            if(pa==null||pb==null)throw new IllegalStateException("Lens separation metadata missing");
+            float dx=pb[0]-pa[0],dy=pb[1]-pa[1];
+            if(Math.hypot(dx,dy)<0.001||Math.min(Math.abs(dx),Math.abs(dy))>0.12*Math.max(Math.abs(dx),Math.abs(dy)))
+                throw new IllegalStateException("Unsupported lens baseline for this prototype");
+            boolean vertical=Math.abs(dy)>Math.abs(dx);
+            int sign=(vertical?dy:dx)<0?1:-1;
+            int displayRotation=orientation(names[0]);
+            log(String.format(Locale.US,"Depth matched ID %s/%s sensor timestamp gap %.2f ms; %s disparity",names[0],names[1],gap,vertical?"vertical":"horizontal"));
+            new Thread(()->{
+                try{
+                    int[] heat=StereoMath.depth(a,b,la,lb,extra,vertical,sign);
+                    int valid=0;for(int color:heat)if(color!=StereoMath.UNKNOWN)valid++;
+                    final int count=valid;
+                    ui.post(()->{
+                        if(g!=generation)return;
+                        shotStage=NO_SHOT;switchLens.setEnabled(true);depthShot.setEnabled(true);
+                        views[1].setDepth(heat,StereoMath.W,StereoMath.H,displayRotation);
+                        String summary=String.format(Locale.US,"%.0f ms apart • %.0f%% matched • warm = near, gray = unknown",gap,100.0*count/heat.length);
+                        status.setText(count<heat.length/15?summary+" • try a textured, still scene":summary);
+                        log(summary);
+                    });
+                }catch(RuntimeException e){ui.post(()->{if(g==generation){shotStage=NO_SHOT;switchLens.setEnabled(true);depthShot.setEnabled(true);status.setText("Depth processing failed: "+e.getMessage());log("Depth processing: "+e);}});}
+            },"StereoDepth").start();
+        }catch(Exception e){
+            shotStage=NO_SHOT;switchLens.setEnabled(true);depthShot.setEnabled(true);
+            status.setText("Depth calibration: "+e.getMessage());log("Depth calibration: "+e);
+        }
+    }
+    Lens lens(String id,GrayFrame frame)throws CameraAccessException{
+        CameraCharacteristics c=cc(id);
+        float[] k=c.get(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION);
+        float[] d=c.get(CameraCharacteristics.LENS_DISTORTION);
+        Rect active=c.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE);
+        if(active==null)active=c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if(k==null||active==null||k[0]<=0||k[1]<=0)throw new IllegalStateException("Intrinsics unavailable for "+id);
+        double scale=Math.max((double)frame.w/active.width(),(double)frame.h/active.height());
+        return new Lens(k[0]*scale,k[1]*scale,k[2]*scale+(frame.w-active.width()*scale)/2,
+                k[3]*scale+(frame.h-active.height()*scale)/2,d==null?new float[5]:d);
+    }
     void updateCrop(){
+        if(running&&captureMode==ONE_OUTPUT){
+            trimLabel.setText(String.format(Locale.US,"Wide bend %.2f",(trim.getProgress()-50)/100f));
+            for(FrameView view:views){view.zoom=1;view.invalidate();}return;
+        }
         double t=0.75+trim.getProgress()*0.005;trimLabel.setText(String.format(Locale.US,"Crop trim %.2f×",t));
         int wide=optics[0]<=optics[1]?0:1;
         for(int i=0;i<2;i++){
@@ -344,7 +464,9 @@ public class MainActivity extends Activity {
     void fail(int g,String why){if(g==generation){log(why);stop(why);}}
     void stop(String why){
         ++generation;running=false;zoomSession=null;zoomDevice=null;
+        shotStage=NO_SHOT;mainShot=null;shotImages.clear();shotResults.clear();
         views[1].setVisibility(View.VISIBLE);switchLens.setVisibility(View.GONE);
+        depthShot.setVisibility(View.GONE);matched.setVisibility(View.VISIBLE);
         for(CameraCaptureSession s:sessions)try{s.close();}catch(Exception ignored){}sessions.clear();
         for(CameraDevice d:devices)try{d.close();}catch(Exception ignored){}devices.clear();
         for(int i=0;i<2;i++){
@@ -363,6 +485,10 @@ public class MainActivity extends Activity {
         FrameView(Context c){super(c);}
         synchronized void reset(String s,int r){label=s;rotation=r;bmp=null;frames=0;greenFrames=0;last=SystemClock.elapsedRealtime();invalidate();}
         synchronized double fps(){long now=SystemClock.elapsedRealtime();double n=frames*1000.0/Math.max(1,now-last);frames=0;last=now;return n;}
+        synchronized void setDepth(int[] pixels,int w,int h,int r){
+            label="Relative depth"; rotation=r; zoom=1;
+            bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);bmp.setPixels(pixels,0,w,0,0,w,h);invalidate();
+        }
         synchronized boolean isGreen(){return greenFrames>=5;}
         synchronized void frame(Image im,int g){
             if(g!=generation)return;
@@ -404,6 +530,105 @@ public class MainActivity extends Activity {
                 paint.setColor(0x88ffffff);paint.setStrokeWidth(1);c.drawLine(cx-10,cy,cx+10,cy,paint);c.drawLine(cx,cy-10,cx,cy+10,paint);
             }
             paint.setColor(Color.WHITE);paint.setTextSize(24);c.drawText(label+"  "+String.format(Locale.US,"%.2f×",zoom),12,getHeight()-8,paint);
+        }
+    }
+
+    static final class Lens {
+        final double fx,fy,cx,cy;
+        final float[] d;
+        Lens(double fx,double fy,double cx,double cy,float[] d){
+            this.fx=fx;this.fy=fy;this.cx=cx;this.cy=cy;this.d=Arrays.copyOf(d,5);
+        }
+    }
+    static final class StereoMath {
+        static final int W=320,H=240,N=W*H,D=32,UNKNOWN=0xff252a30;
+        static final byte INVALID=-1;
+        static int[] remap(GrayFrame f,Lens lens,Lens ref,double extra){
+            int[] dst=new int[N];
+            double scale=Math.min((double)W/f.w,(double)H/f.h)/0.86;
+            for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+                double nx=(x-(W-1)*0.5)/(ref.fx*scale),ny=(y-(H-1)*0.5)/(ref.fy*scale);
+                double xx=nx*nx,yy=ny*ny,z=xx+yy,xy=2*nx*ny;
+                double radial=1+z*(lens.d[0]+extra+z*(lens.d[1]+z*lens.d[2]));
+                double a=lens.cx+lens.fx*(nx*radial+lens.d[3]*xy+lens.d[4]*(z+2*xx));
+                double b=lens.cy+lens.fy*(ny*radial+lens.d[4]*xy+lens.d[3]*(z+2*yy));
+                if(a<0||b<0||a>=f.w-1||b>=f.h-1){dst[y*W+x]=-1;continue;}
+                int ix=(int)a,iy=(int)b,p=iy*f.w+ix;double u=a-ix,v=b-iy;
+                dst[y*W+x]=(int)Math.round((1-v)*((1-u)*(f.y[p]&255)+u*(f.y[p+1]&255))
+                        +v*((1-u)*(f.y[p+f.w]&255)+u*(f.y[p+f.w+1]&255)));
+            }
+            return dst;
+        }
+        static int[] census(int[] g){
+            int[] c=new int[N];Arrays.fill(c,-1);
+            for(int y=2;y<H-2;y++)for(int x=2;x<W-2;x++){
+                int i=y*W+x,mid=g[i],bits=0,lo=255,hi=0;boolean valid=true;
+                for(int j=-2;j<=2;j++)for(int k=-2;k<=2;k++){
+                    int v=g[i+j*W+k];if(v<0)valid=false;
+                    lo=Math.min(lo,v);hi=Math.max(hi,v);
+                    if(j!=0||k!=0)bits=(bits<<1)|(v<mid?1:0);
+                }
+                if(valid&&hi-lo>=9)c[i]=bits;
+            }
+            return c;
+        }
+        static byte[] match(int[] a,int[] b,int[] guide,boolean vertical,int sign){
+            byte[] cost=new byte[N*D];short[] sum=new short[N*D];
+            for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+                int i=y*W+x;
+                for(int d=0;d<D;d++){
+                    int tx=x+(vertical?0:sign*d),ty=y+(vertical?sign*d:0);
+                    int j=(tx<0||tx>=W||ty<0||ty>=H)?-1:ty*W+tx;
+                    cost[i*D+d]=(byte)(a[i]<0||j<0||b[j]<0?48:Integer.bitCount(a[i]^b[j]));
+                }
+            }
+            path(cost,sum,guide,0,1,true);path(cost,sum,guide,W-1,-1,true);
+            path(cost,sum,guide,0,1,false);path(cost,sum,guide,H-1,-1,false);
+            byte[] out=new byte[N];Arrays.fill(out,INVALID);
+            for(int i=0;i<N;i++){
+                if(a[i]<0)continue;
+                int off=i*D,best=0;
+                for(int d=1;d<D;d++)if(sum[off+d]<sum[off+best])best=d;
+                int other=10000;
+                for(int d=0;d<D;d++)if(Math.abs(d-best)>1)other=Math.min(other,sum[off+d]);
+                if(cost[off+best]<=12&&other-sum[off+best]>=7)out[i]=(byte)best;
+            }
+            return out;
+        }
+        static void path(byte[] cost,short[] sum,int[] guide,int first,int step,boolean horizontal){
+            int length=horizontal?W:H,lines=horizontal?H:W,p1=4;
+            int[] prev=new int[D],cur=new int[D];
+            for(int line=0;line<lines;line++){
+                int oldGuide=0,minimum=0;
+                for(int n=0;n<length;n++){
+                    int where=first+n*step,i=horizontal?line*W+where:where*W+line,off=i*D;
+                    int nextMin=10000,p2=Math.abs(guide[i]-oldGuide)>22?14:34;
+                    for(int d=0;d<D;d++){
+                        int c=cost[off+d];
+                        if(n>0)c+=Math.min(Math.min(prev[d],minimum+p2),
+                            Math.min(d==0?10000:prev[d-1]+p1,d==D-1?10000:prev[d+1]+p1))-minimum;
+                        cur[d]=c;sum[off+d]+=c;nextMin=Math.min(nextMin,c);
+                    }
+                    oldGuide=guide[i];minimum=nextMin;int[] tmp=prev;prev=cur;cur=tmp;
+                }
+            }
+        }
+        static int[] depth(GrayFrame a,GrayFrame b,Lens la,Lens lb,float extra,boolean vertical,int sign){
+            int[] ga=remap(a,la,la,0),gb=remap(b,lb,la,extra);
+            int[] ca=census(ga),cb=census(gb);
+            byte[] ab=match(ca,cb,ga,vertical,sign),ba=match(cb,ca,gb,vertical,-sign);
+            int[] out=new int[N];Arrays.fill(out,UNKNOWN);
+            for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+                int i=y*W+x,d=ab[i];if(d<0)continue;
+                int tx=x+(vertical?0:sign*d),ty=y+(vertical?sign*d:0);
+                if(tx<0||tx>=W||ty<0||ty>=H)continue;
+                int reverse=ba[ty*W+tx];if(reverse<0||Math.abs(d-reverse)>1)continue;
+                // Fixed disparity scale; higher disparity is nearer, not a metric distance.
+                double t=Math.min(1,Math.sqrt(d/20.0));
+                int r=(int)(30+218*t),g=(int)(75+115*(1-Math.abs(2*t-1))),bl=(int)(220-185*t);
+                out[i]=0xff000000|(r<<16)|(g<<8)|bl;
+            }
+            return out;
         }
     }
 }
