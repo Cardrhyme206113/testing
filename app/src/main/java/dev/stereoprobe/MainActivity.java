@@ -29,7 +29,13 @@ public class MainActivity extends Activity {
     final long[] times = new long[2];
     Spinner picker, resolution, mode;
     int captureMode;
-    static final int BOTH=0, A_ONLY=1, B_ONLY=2, ALTERNATE=3;
+    static final int BOTH=0, A_ONLY=1, B_ONLY=2, ALTERNATE=3, ONE_OUTPUT=4;
+    Button switchLens;
+    CameraCaptureSession zoomSession;
+    CameraDevice zoomDevice;
+    float wideRatio;
+    boolean zoomWide;
+    int zoomSequence;
     final boolean[] greenReported = new boolean[2];
     TextView status, stats, trimLabel;
     CheckBox matched;
@@ -76,7 +82,9 @@ public class MainActivity extends Activity {
         trim=new SeekBar(this);trim.setMax(100);trim.setProgress(50);options.addView(trim,new LinearLayout.LayoutParams(0,-2,1));
         stats=new TextView(this);stats.setText("30 FPS target");options.addView(stats);
         mode=new Spinner(this,Spinner.MODE_DIALOG);mode.setPrompt("Choose streams to test");
-        mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only", "Alternate A/B"))); options.addView(mode,0);
+        mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only", "Alternate A/B", "One output: lens switch"))); options.addView(mode,0);
+        switchLens=new Button(this);switchLens.setText("Try ultrawide");switchLens.setVisibility(View.GONE);options.addView(switchLens,1);
+        switchLens.setOnClickListener(v->{if(zoomSession!=null)requestZoom(!zoomWide,generation);});
         root.addView(options);
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(0);
         for(int i=0;i<2;i++){views[i]=new FrameView(this);panes.addView(views[i],new LinearLayout.LayoutParams(0,-1,1));}
@@ -148,9 +156,13 @@ public class MainActivity extends Activity {
         return s==null?Collections.emptyList():Arrays.asList(s);
     }
     Size size(Pair p,int selected) throws CameraAccessException{
+        if(selected==ONE_OUTPUT)return nearestSize(new ArrayList<>(sizes(p.logical)));
         List<Size> a=new ArrayList<>(sizes(selected==2?p.b:p.a));
         if(selected==BOTH||selected==ALTERNATE)a.retainAll(sizes(p.b));
         if((selected==BOTH||selected==ALTERNATE)&&p.logical!=null)a.retainAll(sizes(p.logical));
+        return nearestSize(a);
+    }
+    Size nearestSize(List<Size> a){
         int[] w={640,320,1280},h={480,240,720};int q=resolution.getSelectedItemPosition();
         Size wanted=new Size(w[q],h[q]);if(a.contains(wanted))return wanted;
         a.sort(Comparator.comparingDouble(s->Math.abs(Math.log((double)s.getWidth()/wanted.getWidth()))+Math.abs(Math.log((double)s.getHeight()/wanted.getHeight()))));
@@ -165,6 +177,9 @@ public class MainActivity extends Activity {
         if(pairs.isEmpty())return;
         Pair p=pairs.get(picker.getSelectedItemPosition());
         captureMode=mode.getSelectedItemPosition();
+        if(captureMode==ONE_OUTPUT&&(Build.VERSION.SDK_INT<30||p.logical==null)){
+            status.setText("One output needs Android 11+ and a Logical camera pair.");return;
+        }
         if(captureMode==ALTERNATE&&p.logical==null){
             status.setText("Alternate A/B needs a logical camera pair. Choose a pair labeled Logical.");
             return;
@@ -174,11 +189,20 @@ public class MainActivity extends Activity {
         Arrays.fill(greenReported,false);
         try{
             Size s=size(p,captureMode);names[0]=p.a;names[1]=p.b;optics[0]=p.fa;optics[1]=p.fb;
+            if(captureMode==ONE_OUTPUT){
+                Range<Float> ratios=cc(p.logical).get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+                log("Logical zoom ratio range: "+ratios);
+                if(ratios==null||ratios.getLower()>=1f||!ratios.contains(1f))
+                    throw new IllegalStateException("Logical camera does not expose ultrawide zoom");
+                wideRatio=ratios.getLower();
+                views[1].setVisibility(View.GONE);
+                switchLens.setVisibility(View.VISIBLE);switchLens.setEnabled(false);
+            }
             log("Opening "+p+" at "+s+" | Mode: "+mode.getSelectedItem());status.setText("Opening "+p+" at "+s);
             synchronized(times){Arrays.fill(times,0);}
             for(int i=0;i<2;i++)views[i].reset("Not requested",0);
             for(int i:indices){
-                views[i].reset(names[i],orientation(names[i]));
+                views[i].reset(captureMode==ONE_OUTPUT?"Logical "+p.logical:names[i],orientation(captureMode==ONE_OUTPUT?p.logical:names[i]));
                 readers[i]=ImageReader.newInstance(s.getWidth(),s.getHeight(),ImageFormat.YUV_420_888,3);
                 workers[i]=new HandlerThread("YUV-"+i);workers[i].start();
                 final int index=i;
@@ -208,7 +232,7 @@ public class MainActivity extends Activity {
             CaptureRequest.Builder req=d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             for(int i:indices){
                 Surface sf=readers[i].getSurface();OutputConfiguration oc=new OutputConfiguration(sf);
-                if(p.logical!=null)oc.setPhysicalCameraId(names[i]);outputs.add(oc);req.addTarget(sf);
+                if(p.logical!=null&&captureMode!=ONE_OUTPUT)oc.setPhysicalCameraId(names[i]);outputs.add(oc);req.addTarget(sf);
             }
             Range<Integer> r=fps(d.getId());if(r!=null)req.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,r);
             log("Requested AE FPS "+d.getId()+": "+r);
@@ -217,7 +241,9 @@ public class MainActivity extends Activity {
                     if(g!=generation){s.close();return;}
                     sessions.add(s);
                     try{
-                        if(captureMode==ALTERNATE){
+                        if(captureMode==ONE_OUTPUT){
+                            zoomDevice=d;zoomSession=s;requestZoom(false,g);
+                        }else if(captureMode==ALTERNATE){
                             List<CaptureRequest> burst=new ArrayList<>(2);
                             for(int i:indices){
                                 CaptureRequest.Builder one=d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
@@ -248,6 +274,38 @@ public class MainActivity extends Activity {
             d.createCaptureSession(cfg);
         }catch(Exception e){fail(g,"Configure: "+e);}
     }
+    void requestZoom(boolean wide,int g){
+        if(g!=generation||zoomSession==null||zoomDevice==null)return;
+        final int seq=++zoomSequence;
+        final float ratio=wide?wideRatio:1f;
+        final String expected=names[wide?1:0];
+        final long started=SystemClock.elapsedRealtime();
+        try{
+            CaptureRequest.Builder one=zoomDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+            one.addTarget(readers[0].getSurface());
+            one.set(CaptureRequest.CONTROL_ZOOM_RATIO,ratio);
+            Range<Integer> range=fps(zoomDevice.getId());
+            if(range!=null)one.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,range);
+            zoomWide=wide;
+            switchLens.setText(wide?"Try main":"Try ultrawide");switchLens.setEnabled(true);
+            status.setText("Requested zoom "+ratio+"×; waiting for active lens ID");
+            log("One output request zoom "+ratio+" expected physical ID "+expected);
+            zoomSession.setRepeatingRequest(one.build(),new CameraCaptureSession.CaptureCallback(){
+                String lastState="";
+                boolean confirmed;
+                @Override public void onCaptureCompleted(CameraCaptureSession ss,CaptureRequest rq,TotalCaptureResult result){
+                    if(g!=generation||seq!=zoomSequence)return;
+                    String active=result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+                    Float actual=result.get(CaptureResult.CONTROL_ZOOM_RATIO);
+                    String state="Requested "+ratio+"× | Reported "+actual+"× | Active lens "+(active==null?"not reported":active);
+                    if(!state.equals(lastState)){lastState=state;status.setText(state);log(state);}
+                    if(!confirmed&&expected.equals(active)){
+                        confirmed=true;log("Matched physical ID "+active+" after "+(SystemClock.elapsedRealtime()-started)+" ms");
+                    }
+                }
+            },ui);
+        }catch(Exception ex){fail(g,"One output zoom: "+ex);}
+    }
     void readFrame(ImageReader reader,int i,int g){
         try(Image im=reader.acquireLatestImage()){
             if(im==null||g!=generation)return;
@@ -269,7 +327,8 @@ public class MainActivity extends Activity {
             String dt=a==0||b==0?"—":String.format(Locale.US,"%.1f ms",Math.abs(a-b)/1e6);
             double af=views[0].fps(),bf=views[1].fps();
             stats.setText((captureMode==BOTH||captureMode==ALTERNATE)?String.format(Locale.US,"A %.1f / B %.1f FPS | Δ %s",af,bf,dt):
-                    String.format(Locale.US,"%s %.1f FPS",captureMode==1?"A":"B",captureMode==1?af:bf));
+                    String.format(Locale.US,"%s %.1f FPS",captureMode==ONE_OUTPUT?"Logical":captureMode==1?"A":"B",captureMode==B_ONLY?bf:af));
+            if(captureMode==ONE_OUTPUT){ui.postDelayed(this,1000);return;}
             boolean aGreen=views[0].isGreen(),bGreen=views[1].isGreen();
             for(int i=0;i<2;i++)if((i==0?aGreen:bGreen)&&!greenReported[i]){
                 greenReported[i]=true;log("Camera "+names[i]+" produced consecutive flat green frames.");
@@ -284,7 +343,8 @@ public class MainActivity extends Activity {
     }};
     void fail(int g,String why){if(g==generation){log(why);stop(why);}}
     void stop(String why){
-        ++generation;running=false;
+        ++generation;running=false;zoomSession=null;zoomDevice=null;
+        views[1].setVisibility(View.VISIBLE);switchLens.setVisibility(View.GONE);
         for(CameraCaptureSession s:sessions)try{s.close();}catch(Exception ignored){}sessions.clear();
         for(CameraDevice d:devices)try{d.close();}catch(Exception ignored){}devices.clear();
         for(int i=0;i<2;i++){
