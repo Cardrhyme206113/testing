@@ -27,7 +27,9 @@ public class MainActivity extends Activity {
     final HandlerThread[] workers = new HandlerThread[2];
     final String[] names = new String[2];
     final long[] times = new long[2];
-    Spinner picker, resolution;
+    Spinner picker, resolution, mode;
+    int captureMode;
+    final boolean[] greenReported = new boolean[2];
     TextView status, stats, trimLabel;
     CheckBox matched;
     SeekBar trim;
@@ -50,9 +52,18 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         manager=(CameraManager)getSystemService(CAMERA_SERVICE);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);
-        root.setPadding(12,8,12,8);root.setBackgroundColor(0xff101319);
+        final int side=dp(8), edge=dp(4);
+        root.setPadding(side,edge,side,edge);root.setBackgroundColor(0xff101319);
+        if(Build.VERSION.SDK_INT>=30){
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, insets)->{
+                Insets safe=insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                v.setPadding(side+safe.left,edge+safe.top,side+safe.right,edge+safe.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
         LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER_VERTICAL);
-        picker=new Spinner(this); controls.addView(picker,new LinearLayout.LayoutParams(0,-2,1));
+        picker=new Spinner(this,Spinner.MODE_DIALOG);picker.setPrompt("Choose rear camera pair"); controls.addView(picker,new LinearLayout.LayoutParams(0,-2,1));
         resolution=new Spinner(this);controls.addView(resolution);
         resolution.setAdapter(adapter(Arrays.asList("640 × 480","320 × 240","1280 × 720")));
         start=new Button(this);start.setText("Start");start.setEnabled(false);controls.addView(start);
@@ -63,12 +74,15 @@ public class MainActivity extends Activity {
         trimLabel=new TextView(this);trimLabel.setText("Crop trim 1.00×");options.addView(trimLabel);
         trim=new SeekBar(this);trim.setMax(100);trim.setProgress(50);options.addView(trim,new LinearLayout.LayoutParams(0,-2,1));
         stats=new TextView(this);stats.setText("30 FPS target");options.addView(stats);
+        mode=new Spinner(this,Spinner.MODE_DIALOG);mode.setPrompt("Choose streams to test");
+        mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only"))); options.addView(mode,0);
         root.addView(options);
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(0);
         for(int i=0;i<2;i++){views[i]=new FrameView(this);panes.addView(views[i],new LinearLayout.LayoutParams(0,-1,1));}
         root.addView(panes,new LinearLayout.LayoutParams(-1,0,1));
         status=new TextView(this);status.setTextColor(0xffc5ccd7);status.setMaxLines(3);root.addView(status);
         setContentView(root);
+        root.requestApplyInsets();
         start.setOnClickListener(v->{if(running)stop("Stopped");else begin();});
         copy.setOnClickListener(v->{String txt=report.toString()+"\n"+stats.getText()+"\n"+status.getText();((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Stereo Probe",txt));Toast.makeText(this,"Diagnostic copied",Toast.LENGTH_SHORT).show();});
         matched.setOnCheckedChangeListener((v,c)->updateCrop());
@@ -83,6 +97,7 @@ public class MainActivity extends Activity {
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else discover();
         ui.postDelayed(tick,1000);
     }
+    int dp(float d){return Math.round(d*getResources().getDisplayMetrics().density);}
     ArrayAdapter<String> adapter(List<String> items){ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,items);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);return a;}
     void log(String s){report.append(s).append('\n');Log.i("StereoProbe",s);}
     CameraCharacteristics cc(String id) throws CameraAccessException{return manager.getCameraCharacteristics(id);}
@@ -131,9 +146,10 @@ public class MainActivity extends Activity {
         Size[] s=m==null?null:m.getOutputSizes(ImageFormat.YUV_420_888);
         return s==null?Collections.emptyList():Arrays.asList(s);
     }
-    Size size(Pair p) throws CameraAccessException{
-        List<Size> a=new ArrayList<>(sizes(p.a));a.retainAll(sizes(p.b));
-        if(p.logical!=null)a.retainAll(sizes(p.logical));
+    Size size(Pair p,int selected) throws CameraAccessException{
+        List<Size> a=new ArrayList<>(sizes(selected==2?p.b:p.a));
+        if(selected==0)a.retainAll(sizes(p.b));
+        if(selected==0&&p.logical!=null)a.retainAll(sizes(p.logical));
         int[] w={640,320,1280},h={480,240,720};int q=resolution.getSelectedItemPosition();
         Size wanted=new Size(w[q],h[q]);if(a.contains(wanted))return wanted;
         a.sort(Comparator.comparingDouble(s->Math.abs(Math.log((double)s.getWidth()/wanted.getWidth()))+Math.abs(Math.log((double)s.getHeight()/wanted.getHeight()))));
@@ -147,12 +163,16 @@ public class MainActivity extends Activity {
     void begin(){
         if(pairs.isEmpty())return;
         Pair p=pairs.get(picker.getSelectedItemPosition());
-        int g=++generation;running=true;start.setText("Stop");picker.setEnabled(false);resolution.setEnabled(false);
+        int g=++generation;running=true;start.setText("Stop");picker.setEnabled(false);resolution.setEnabled(false);mode.setEnabled(false);
+        captureMode=mode.getSelectedItemPosition();
+        int[] indices=captureMode==0?new int[]{0,1}:new int[]{captureMode-1};
+        Arrays.fill(greenReported,false);
         try{
-            Size s=size(p);names[0]=p.a;names[1]=p.b;optics[0]=p.fa;optics[1]=p.fb;
-            log("Opening "+p+" at "+s);status.setText("Opening "+p+" at "+s);
+            Size s=size(p,captureMode);names[0]=p.a;names[1]=p.b;optics[0]=p.fa;optics[1]=p.fb;
+            log("Opening "+p+" at "+s+" | Mode: "+mode.getSelectedItem());status.setText("Opening "+p+" at "+s);
             synchronized(times){Arrays.fill(times,0);}
-            for(int i=0;i<2;i++){
+            for(int i=0;i<2;i++)views[i].reset("Not requested",0);
+            for(int i:indices){
                 views[i].reset(names[i],orientation(names[i]));
                 readers[i]=ImageReader.newInstance(s.getWidth(),s.getHeight(),ImageFormat.YUV_420_888,3);
                 workers[i]=new HandlerThread("YUV-"+i);workers[i].start();
@@ -160,8 +180,8 @@ public class MainActivity extends Activity {
                 readers[i].setOnImageAvailableListener(r->readFrame(r,index,g),new Handler(workers[i].getLooper()));
             }
             updateCrop();
-            if(p.logical!=null)open(p.logical,p,new int[]{0,1},g);
-            else {open(p.a,p,new int[]{0},g);open(p.b,p,new int[]{1},g);}
+            if(p.logical!=null)open(p.logical,p,indices,g);
+            else for(int i:indices)open(names[i],p,new int[]{i},g);
         }catch(Exception e){fail(g,"Start: "+e);}
     }
     void open(String id,Pair p,int[] indices,int g)throws CameraAccessException{
@@ -217,8 +237,16 @@ public class MainActivity extends Activity {
         if(running){
             long a,b;synchronized(times){a=times[0];b=times[1];}
             String dt=a==0||b==0?"—":String.format(Locale.US,"%.1f ms",Math.abs(a-b)/1e6);
-            stats.setText(String.format(Locale.US,"A %.1f / B %.1f FPS | Δ %s",views[0].fps(),views[1].fps(),dt));
-            if(a!=0&&b!=0)status.setText("Both streams delivering frames | Δ latest timestamp (not paired)");
+            double af=views[0].fps(),bf=views[1].fps();
+            stats.setText(captureMode==0?String.format(Locale.US,"A %.1f / B %.1f FPS | Δ %s",af,bf,dt):
+                    String.format(Locale.US,"%s %.1f FPS",captureMode==1?"A":"B",captureMode==1?af:bf));
+            boolean aGreen=views[0].isGreen(),bGreen=views[1].isGreen();
+            for(int i=0;i<2;i++)if((i==0?aGreen:bGreen)&&!greenReported[i]){
+                greenReported[i]=true;log("Camera "+names[i]+" produced consecutive flat green frames.");
+            }
+            if(aGreen||bGreen)status.setText((aGreen?(bGreen?"Both cameras":"Camera A"):"Camera B")+" returned flat green frames; buffers are arriving but the image is unusable. Try a single stream or another pair.");
+            else if(captureMode==0&&a!=0&&b!=0)status.setText("Both streams delivering buffers | Δ latest timestamp (not paired)");
+            else if((captureMode==1&&a!=0)||(captureMode==2&&b!=0))status.setText("Single camera delivering buffers");
         }else stats.setText("30 FPS target");
         ui.postDelayed(this,1000);
     }};
@@ -232,17 +260,18 @@ public class MainActivity extends Activity {
             if(workers[i]!=null){workers[i].quitSafely();workers[i]=null;}
             views[i].reset("Stopped",0);
         }
-        start.setText("Start");picker.setEnabled(true);resolution.setEnabled(true);status.setText(why);
+        start.setText("Start");picker.setEnabled(true);resolution.setEnabled(true);mode.setEnabled(true);status.setText(why);
     }
     @Override protected void onPause(){super.onPause();if(running)stop("Paused");}
     @Override protected void onDestroy(){ui.removeCallbacks(tick);super.onDestroy();}
     final class FrameView extends View{
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
         Bitmap bmp;int[] rgba;byte[][] buffers=new byte[3][];int rotation;
-        String label="Waiting";volatile float zoom=1;int frames;long last=SystemClock.elapsedRealtime();
+        String label="Waiting";volatile float zoom=1;int frames, greenFrames;long last=SystemClock.elapsedRealtime();
         FrameView(Context c){super(c);}
-        synchronized void reset(String s,int r){label=s;rotation=r;bmp=null;frames=0;last=SystemClock.elapsedRealtime();invalidate();}
+        synchronized void reset(String s,int r){label=s;rotation=r;bmp=null;frames=0;greenFrames=0;last=SystemClock.elapsedRealtime();invalidate();}
         synchronized double fps(){long now=SystemClock.elapsedRealtime();double n=frames*1000.0/Math.max(1,now-last);frames=0;last=now;return n;}
+        synchronized boolean isGreen(){return greenFrames>=5;}
         synchronized void frame(Image im,int g){
             if(g!=generation)return;
             int w=im.getWidth(),h=im.getHeight();Image.Plane[] p=im.getPlanes();
@@ -260,6 +289,14 @@ public class MainActivity extends Activity {
                     rgba[y*w+x]=0xff000000|(r<<16)|(green<<8)|b;
                 }
             }
+            int samples=0, greenSamples=0, minG=255, maxG=0;
+            for(int j=1;j<=8;j++)for(int i=1;i<=8;i++){
+                int rgb=rgba[(j*h/9)*w+i*w/9], red=(rgb>>>16)&255, gr=(rgb>>>8)&255, blue=rgb&255;
+                samples++;
+                if(gr>=65&&gr-red>=55&&gr-blue>=55)greenSamples++;
+                minG=Math.min(minG,gr);maxG=Math.max(maxG,gr);
+            }
+            greenFrames=greenSamples>=samples-1&&maxG-minG<=18?Math.min(5,greenFrames+1):0;
             bmp.setPixels(rgba,0,w,0,0,w,h);frames++;postInvalidateOnAnimation();
         }
         int clamp(int x){return Math.max(0,Math.min(255,x));}
