@@ -44,8 +44,8 @@ public class MainActivity extends Activity {
     FlashMath.Live liveMap;
     FlashMath.Average flashAverage;
     static final int FLASH_SAMPLES=7;
-    static final int FLASH_MODE=5, F_OFF_A=4,F_ON=5,F_OFF_B=6,F_WORK=7;
-    boolean flashMode, wideReady;
+    static final int FLASH_MODE=5, FLASH_MAIN_MODE=6, F_OFF_A=4,F_ON=5,F_OFF_B=6,F_WORK=7;
+    boolean flashMode, flashWide, flashReady;
     volatile int flashToken;
     float flashReference;
     FlashMath.Map flashMap;
@@ -53,12 +53,22 @@ public class MainActivity extends Activity {
     final LinkedHashMap<Long,FlashMeta> flashResults=new LinkedHashMap<>();
     FlashMeta metaA, metaOn;
     static final class FlashMeta {
-        final long exposure; final int iso;
-        FlashMeta(Long e,Integer i){exposure=e==null?0:e;iso=i==null?0:i;}
+        final long exposure; final int iso; final Integer boost; final RggbChannelVector wb;
+        FlashMeta(Long e,Integer i,Integer gain,RggbChannelVector color){
+            exposure=e==null?0:e;iso=i==null?0:i;boost=gain;wb=color;
+        }
         boolean valid(){return exposure>0&&iso>0;}
+        static boolean close(double a,double b,double tolerance){
+            return Math.abs(a-b)<=tolerance*Math.max(Math.abs(a),Math.abs(b));
+        }
         boolean matches(FlashMeta other){
-            return valid()&&other.valid()&&Math.abs(exposure/(double)other.exposure-1)<=.05
-                    &&Math.abs(iso/(double)other.iso-1)<=.05;
+            if(other==null||!valid()||!other.valid()||!close(exposure,other.exposure,.01)
+                    ||!close(iso,other.iso,.01))return false;
+            if(boost!=null&&other.boost!=null&&!close(boost,other.boost,.01))return false;
+            if(wb!=null&&other.wb!=null){
+                for(int i=0;i<4;i++)if(!close(wb.getComponent(i),other.wb.getComponent(i),.02))return false;
+            }
+            return true;
         }
     }
     static final int NO_SHOT=0, SHOT_MAIN=1, SHOT_WIDE=2, SHOT_WORK=3;
@@ -116,7 +126,7 @@ public class MainActivity extends Activity {
         trim=new SeekBar(this);trim.setMax(100);trim.setProgress(50);options.addView(trim,new LinearLayout.LayoutParams(0,-2,1));
         stats=new TextView(this);stats.setText("30 FPS target");options.addView(stats);
         mode=new Spinner(this,Spinner.MODE_DIALOG);mode.setPrompt("Choose streams to test");
-        mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only", "Alternate A/B", "One output: lens switch", "Ultrawide + flashlight"))); options.addView(mode,0);
+        mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only", "Alternate A/B", "One output: lens switch", "Ultrawide + flashlight", "Main + flashlight"))); options.addView(mode,0);
         switchLens=new Button(this);switchLens.setText("Try ultrawide");switchLens.setVisibility(View.GONE);options.addView(switchLens,1);
         switchLens.setOnClickListener(v->{if(zoomSession!=null&&shotStage==NO_SHOT)requestZoom(!zoomWide,generation);});
         depthShot=new Button(this);depthShot.setText("Depth shot");depthShot.setVisibility(View.GONE);options.addView(depthShot,2);
@@ -224,7 +234,9 @@ public class MainActivity extends Activity {
     void begin(){
         if(pairs.isEmpty())return;
         Pair p=pairs.get(picker.getSelectedItemPosition());
-        flashMode=mode.getSelectedItemPosition()==FLASH_MODE;
+        int chosen=mode.getSelectedItemPosition();
+        flashWide=chosen==FLASH_MODE;
+        flashMode=flashWide||chosen==FLASH_MAIN_MODE;
         captureMode=flashMode?ONE_OUTPUT:mode.getSelectedItemPosition();
         if(captureMode==ONE_OUTPUT&&(Build.VERSION.SDK_INT<30||p.logical==null)){
             status.setText("One output needs Android 11+ and a Logical camera pair.");return;
@@ -249,7 +261,7 @@ public class MainActivity extends Activity {
                         throw new IllegalStateException("Logical rear camera does not expose a flashlight");
                     if(!Boolean.TRUE.equals(cc(p.logical).get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE)))
                         throw new IllegalStateException("Exposure lock is not available on the logical rear camera");
-                    if(p.fb>=p.fa)throw new IllegalStateException("Select the logical main + ultrawide pair");
+                    if(flashWide&&p.fb>=p.fa)throw new IllegalStateException("Select the logical main + ultrawide pair");
                 }
                 views[1].setVisibility(View.GONE);
                 switchLens.setVisibility(flashMode?View.GONE:View.VISIBLE);switchLens.setEnabled(false);
@@ -306,7 +318,7 @@ public class MainActivity extends Activity {
                     sessions.add(s);
                     try{
                         if(captureMode==ONE_OUTPUT){
-                            zoomDevice=d;zoomSession=s;requestZoom(flashMode,g);
+                            zoomDevice=d;zoomSession=s;requestZoom(flashMode&&flashWide,g);
                         }else if(captureMode==ALTERNATE){
                             List<CaptureRequest> burst=new ArrayList<>(2);
                             for(int i:indices){
@@ -356,8 +368,8 @@ public class MainActivity extends Activity {
                 one.set(CaptureRequest.CONTROL_AE_LOCK,false);
                 one.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_OFF);
             }
-            switchLens.setText(wide?"Try main":"Try ultrawide");switchLens.setEnabled(shotStage==NO_SHOT);depthShot.setEnabled(shotStage==NO_SHOT&&(!flashMode||wideReady));
-            if(!flashMode||!wideReady)status.setText("Requested zoom "+ratio+"×; waiting for active lens ID");
+            switchLens.setText(wide?"Try main":"Try ultrawide");switchLens.setEnabled(shotStage==NO_SHOT);depthShot.setEnabled(shotStage==NO_SHOT&&(!flashMode||flashReady));
+            if(!flashMode||!flashReady)status.setText("Requested zoom "+ratio+"×; waiting for active lens ID");
             log("One output request zoom "+ratio+" expected physical ID "+expected);
             zoomSession.setRepeatingRequest(one.build(),new CameraCaptureSession.CaptureCallback(){
                 String lastState="";
@@ -376,11 +388,11 @@ public class MainActivity extends Activity {
                         while(shotResults.size()>8)shotResults.remove(shotResults.keySet().iterator().next());
                         matchShot(ts,g);
                     }
-                    if(flashMode&&shotStage==NO_SHOT&&!wideReady&&expected.equals(active)){
+                    if(flashMode&&shotStage==NO_SHOT&&!flashReady&&expected.equals(active)){
                         Integer ae=result.get(CaptureResult.CONTROL_AE_STATE);
                         if(++settle>=5&&(ae==null||ae==CaptureResult.CONTROL_AE_STATE_CONVERGED||settle>=16)){
-                            wideReady=true;depthShot.setEnabled(true);flashLiveButton.setEnabled(true);
-                            status.setText("Ultrawide ready. Brace the phone, then tap Flash shot.");
+                            flashReady=true;depthShot.setEnabled(true);flashLiveButton.setEnabled(true);
+                            status.setText((flashWide?"Ultrawide":"Main camera")+" ready. Brace the phone, then tap Live flash.");
                         }
                     }
                     if(!confirmed&&expected.equals(active)){
@@ -431,7 +443,7 @@ public class MainActivity extends Activity {
     }
     static boolean flashCapture(int stage){return stage>=F_OFF_A&&stage<=F_OFF_B;}
     void beginFlash(boolean live){
-        if(!flashMode||!wideReady||zoomSession==null||shotStage!=NO_SHOT)return;
+        if(!flashMode||!flashReady||zoomSession==null||shotStage!=NO_SHOT)return;
         final int g=generation,token=++flashToken;
         flashMap=null;flashRef.setEnabled(false);depthShot.setEnabled(false);
         liveFlash=live;liveStarted=false;liveFrames=0;liveMap=null;
@@ -441,7 +453,7 @@ public class MainActivity extends Activity {
         flashRequest(F_OFF_A,g);
         ui.postDelayed(()->{
             if(g==generation&&token==flashToken&&flashCapture(shotStage)&&!liveStarted)
-                abortFlash(g,"Timed out waiting for a verified ultrawide flash pair. Copy log.");
+                abortFlash(g,"Timed out waiting for a verified flash captures. Copy log.");
         },3600);
     }
     void flashRequest(int stage,int g){
@@ -456,7 +468,8 @@ public class MainActivity extends Activity {
             awb=Boolean.TRUE.equals(chars.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE));
             CaptureRequest.Builder request=zoomDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             request.addTarget(readers[0].getSurface());
-            request.set(CaptureRequest.CONTROL_ZOOM_RATIO,wideRatio);
+            request.set(CaptureRequest.CONTROL_ZOOM_RATIO,flashWide?wideRatio:1f);
+            final String expected=names[flashWide?1:0];
             request.set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON);
             request.set(CaptureRequest.CONTROL_AE_LOCK,true);
             if(awb)request.set(CaptureRequest.CONTROL_AWB_LOCK,true);
@@ -464,7 +477,7 @@ public class MainActivity extends Activity {
             Range<Integer> range=fps(zoomDevice.getId());
             if(range!=null)request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,range);
             status.setText(on?"Torch on • hold still":stage==F_OFF_A?"Capturing baseline • hold still":"Torch off • checking motion");
-            log("Flash stage "+stage+" requested mode="+lamp+" on physical "+names[1]+" AE lock, AWB lock="+awb);
+            log("Flash stage "+stage+" requested mode="+lamp+" on physical "+expected+" AE lock, AWB lock="+awb);
             zoomSession.setRepeatingRequest(request.build(),new CameraCaptureSession.CaptureCallback(){
                 int stable,seen;
                 @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest rq,TotalCaptureResult result){
@@ -472,12 +485,14 @@ public class MainActivity extends Activity {
                     String active=result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
                     Integer fm=result.get(CaptureResult.FLASH_MODE);
                     Long ts=result.get(CaptureResult.SENSOR_TIMESTAMP);
-                    FlashMeta m=new FlashMeta(result.get(CaptureResult.SENSOR_EXPOSURE_TIME),result.get(CaptureResult.SENSOR_SENSITIVITY));
+                    FlashMeta m=new FlashMeta(result.get(CaptureResult.SENSOR_EXPOSURE_TIME),result.get(CaptureResult.SENSOR_SENSITIVITY),
+                        result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST),result.get(CaptureResult.COLOR_CORRECTION_GAINS));
                     if(++seen==1||seen==8)log("Flash result "+stage+" lens="+active+" mode="+fm
                         +" state="+result.get(CaptureResult.FLASH_STATE)+" shutter ns="+m.exposure+" ISO="+m.iso
                         +" AE lock="+result.get(CaptureResult.CONTROL_AE_LOCK));
-                    if(ts==null||!names[1].equals(active)||(fm!=null&&fm!=lamp)||!m.valid()
-                            ||Boolean.FALSE.equals(result.get(CaptureResult.CONTROL_AE_LOCK))){stable=0;return;}
+                    if(ts==null||!expected.equals(active)||(fm!=null&&fm!=lamp)||!m.valid()
+                            ||Boolean.FALSE.equals(result.get(CaptureResult.CONTROL_AE_LOCK))
+                            ||(awb&&Boolean.FALSE.equals(result.get(CaptureResult.CONTROL_AWB_LOCK)))){stable=0;return;}
                     if(++stable<4)return;
                     flashResults.put(ts,m);
                     while(flashResults.size()>8)flashResults.remove(flashResults.keySet().iterator().next());
@@ -486,7 +501,7 @@ public class MainActivity extends Activity {
             },ui);
             if(on)ui.postDelayed(()->{
                 if(g==generation&&seq==zoomSequence&&shotStage==F_ON&&!liveStarted)
-                    abortFlash(g,"Torch capture timed out or switched away from the ultrawide.");
+                    abortFlash(g,"Torch capture timed out or switched away from the selected lens.");
             },1400);
         }catch(Exception e){abortFlash(g,"Torch request failed: "+e);}
     }
@@ -495,9 +510,9 @@ public class MainActivity extends Activity {
         ++flashToken;shotStage=NO_SHOT;
         flashA=null;flashOn=null;metaA=null;metaOn=null;flashResults.clear();shotImages.clear();
         flashAverage=null;liveFlash=false;liveStarted=false;liveMap=null;
-        flashLiveButton.setText("Live flash");flashLiveButton.setEnabled(wideReady);
+        flashLiveButton.setText("Live flash");flashLiveButton.setEnabled(flashReady);
         views[1].reset("No flash result",0);
-        requestZoom(true,g); // restores unlocked torch-off preview; request failure closes the camera
+        requestZoom(flashWide,g); // restores unlocked torch-off preview; request failure closes the camera
         if(g==generation){status.setText(message);log(message);}
     }
     void matchFlash(long ts,int g){
@@ -506,7 +521,7 @@ public class MainActivity extends Activity {
         if(g!=generation||meta==null||frame==null)return;
         flashResults.remove(ts);shotImages.remove(ts);
         if(shotStage==F_OFF_A&&metaA==null)metaA=meta;
-        if(metaA==null||!meta.matches(metaA)){abortFlash(g,"Exposure changed during the capture; comparison rejected.");return;}
+        if(metaA==null||!meta.matches(metaA)){abortFlash(g,"Exposure or white balance changed. Refresh the reference and retry.");return;}
         if(shotStage==F_ON&&liveFlash){showLiveFlash(frame,g);return;}
         if(flashAverage==null)flashAverage=new FlashMath.Average(frame);
         if(!flashAverage.add(frame))return;
@@ -518,7 +533,7 @@ public class MainActivity extends Activity {
         final GrayFrame a=flashA,b=flashOn,c=frame;
         final FlashMeta exposure=metaOn;
         flashA=null;flashOn=null;metaA=null;metaOn=null;shotStage=F_WORK;
-        requestZoom(true,g); // turn the lamp off and release the locks before any processing
+        requestZoom(flashWide,g); // turn the lamp off and release the locks before any processing
         if(g!=generation)return;
         double gap=(c.time-a.time)/1e6;
         if(a.time>=b.time||b.time>=c.time||gap>2500){
@@ -548,7 +563,7 @@ public class MainActivity extends Activity {
             liveStarted=true;
             watchLiveFlash(g,flashToken);
             status.setText("Live torch return • keep phone still • gray = no reliable signal");
-            log("Live ultrawide torch confirmed");
+            log("Live torch confirmed on selected lens");
         }
         liveLastMs=SystemClock.elapsedRealtime();
         int[] pixels=liveMap.update(frame);
@@ -560,7 +575,7 @@ public class MainActivity extends Activity {
         ui.postDelayed(()->{
             if(g!=generation||token!=flashToken||!liveStarted)return;
             if(SystemClock.elapsedRealtime()-liveLastMs>1100)
-                abortFlash(g,"Live stopped: no verified ultrawide torch frames.");
+                abortFlash(g,"Live stopped: no verified torch frames.");
             else watchLiveFlash(g,token);
         },1250);
     }
@@ -702,7 +717,7 @@ public class MainActivity extends Activity {
         flashResults.clear();flashA=null;flashOn=null;metaA=null;metaOn=null;
         flashAverage=null;liveFlash=false;liveStarted=false;liveMap=null;
         flashLiveButton.setVisibility(View.GONE);flashLiveButton.setText("Live flash");
-        ++flashToken;wideReady=false;flashMap=null;flashReference=0;flashRef.setVisibility(View.GONE);
+        ++flashToken;flashReady=false;flashMap=null;flashReference=0;flashRef.setVisibility(View.GONE);
         flashRef.setText("Set 50 cm reference");
         trimLabel.setVisibility(View.VISIBLE);trim.setVisibility(View.VISIBLE);
         views[1].setVisibility(View.VISIBLE);switchLens.setVisibility(View.GONE);
@@ -837,11 +852,11 @@ public class MainActivity extends Activity {
                         valid++;hist[Math.min(63,(int)(filtered[idx]*128))]++;
                     }
                 }
-                if(valid>0){
+                if(valid>0&&frames<=12){
                     int i=0,c=0,rank=(valid*9+9)/10;
                     for(;i<63;i++){c+=hist[i];if(c>=rank)break;}
                     double target=Math.max(.009,(i+.5)/128);
-                    white=frames==1?target:Math.max(.009,.95*white+.05*target);
+                    white=frames==1?target:Math.max(.009,.8*white+.2*target);
                 }
                 for(int i=0;i<rgb.length;i++)rgb[i]=filtered[i]<.0018f?UNKNOWN:heat(Math.min(1,Math.sqrt(filtered[i]/white)));
                 return rgb;
