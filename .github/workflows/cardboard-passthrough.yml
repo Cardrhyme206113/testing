@@ -1,0 +1,39 @@
+name: Cardboard Passthrough APK
+on:
+  push:
+    branches: [cardboard-passthrough]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check viewer optics and reprojection math
+        run: |
+          mkdir -p /tmp/viewer-tests
+          javac -d /tmp/viewer-tests app/src/main/java/dev/cardboard/passthrough/Calibration.java test/ViewerTest.java
+          java -cp /tmp/viewer-tests dev.cardboard.passthrough.ViewerTest
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cardboard-Passthrough
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish direct APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk CardboardPassthrough.apk
+          if gh release view cardboard-passthrough-v0.1 >/dev/null 2>&1; then
+            gh release upload cardboard-passthrough-v0.1 CardboardPassthrough.apk --clobber
+          else
+            gh release create cardboard-passthrough-v0.1 CardboardPassthrough.apk --target "$GITHUB_SHA" --title "Cardboard Passthrough v0.1" --notes "Experimental single-camera Cardboard passthrough with optical viewer profiles and gyro reprojection."
+          fi
