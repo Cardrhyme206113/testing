@@ -29,6 +29,7 @@ public class MainActivity extends Activity {
     final long[] times = new long[2];
     Spinner picker, resolution, mode;
     int captureMode;
+    static final int BOTH=0, A_ONLY=1, B_ONLY=2, ALTERNATE=3;
     final boolean[] greenReported = new boolean[2];
     TextView status, stats, trimLabel;
     CheckBox matched;
@@ -75,7 +76,7 @@ public class MainActivity extends Activity {
         trim=new SeekBar(this);trim.setMax(100);trim.setProgress(50);options.addView(trim,new LinearLayout.LayoutParams(0,-2,1));
         stats=new TextView(this);stats.setText("30 FPS target");options.addView(stats);
         mode=new Spinner(this,Spinner.MODE_DIALOG);mode.setPrompt("Choose streams to test");
-        mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only"))); options.addView(mode,0);
+        mode.setAdapter(adapter(Arrays.asList("Both", "A only", "B only", "Alternate A/B"))); options.addView(mode,0);
         root.addView(options);
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(0);
         for(int i=0;i<2;i++){views[i]=new FrameView(this);panes.addView(views[i],new LinearLayout.LayoutParams(0,-1,1));}
@@ -148,8 +149,8 @@ public class MainActivity extends Activity {
     }
     Size size(Pair p,int selected) throws CameraAccessException{
         List<Size> a=new ArrayList<>(sizes(selected==2?p.b:p.a));
-        if(selected==0)a.retainAll(sizes(p.b));
-        if(selected==0&&p.logical!=null)a.retainAll(sizes(p.logical));
+        if(selected==BOTH||selected==ALTERNATE)a.retainAll(sizes(p.b));
+        if((selected==BOTH||selected==ALTERNATE)&&p.logical!=null)a.retainAll(sizes(p.logical));
         int[] w={640,320,1280},h={480,240,720};int q=resolution.getSelectedItemPosition();
         Size wanted=new Size(w[q],h[q]);if(a.contains(wanted))return wanted;
         a.sort(Comparator.comparingDouble(s->Math.abs(Math.log((double)s.getWidth()/wanted.getWidth()))+Math.abs(Math.log((double)s.getHeight()/wanted.getHeight()))));
@@ -163,9 +164,13 @@ public class MainActivity extends Activity {
     void begin(){
         if(pairs.isEmpty())return;
         Pair p=pairs.get(picker.getSelectedItemPosition());
-        int g=++generation;running=true;start.setText("Stop");picker.setEnabled(false);resolution.setEnabled(false);mode.setEnabled(false);
         captureMode=mode.getSelectedItemPosition();
-        int[] indices=captureMode==0?new int[]{0,1}:new int[]{captureMode-1};
+        if(captureMode==ALTERNATE&&p.logical==null){
+            status.setText("Alternate A/B needs a logical camera pair. Choose a pair labeled Logical.");
+            return;
+        }
+        int g=++generation;running=true;start.setText("Stop");picker.setEnabled(false);resolution.setEnabled(false);mode.setEnabled(false);
+        int[] indices=(captureMode==BOTH||captureMode==ALTERNATE)?new int[]{0,1}:new int[]{captureMode-1};
         Arrays.fill(greenReported,false);
         try{
             Size s=size(p,captureMode);names[0]=p.a;names[1]=p.b;optics[0]=p.fa;optics[1]=p.fb;
@@ -211,7 +216,32 @@ public class MainActivity extends Activity {
                 public void onConfigured(CameraCaptureSession s){
                     if(g!=generation){s.close();return;}
                     sessions.add(s);
-                    try{s.setRepeatingRequest(req.build(),null,ui);status.setText("Streaming "+p+" | Match FOV is display crop only");log("Streaming session "+d.getId());}catch(Exception e){fail(g,"Repeating request: "+e);}
+                    try{
+                        if(captureMode==ALTERNATE){
+                            List<CaptureRequest> burst=new ArrayList<>(2);
+                            for(int i:indices){
+                                CaptureRequest.Builder one=d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                                one.addTarget(readers[i].getSurface());
+                                one.setTag("Lens "+names[i]);
+                                if(r!=null)one.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,r);
+                                burst.add(one.build());
+                            }
+                            s.setRepeatingBurst(burst,new CameraCaptureSession.CaptureCallback(){
+                                int failures=0;
+                                @Override public void onCaptureFailed(CameraCaptureSession ss,CaptureRequest rq,CaptureFailure f){
+                                    if(g==generation&&failures++<6)log("Alternate capture failed: "+rq.getTag()+" frame "+f.getFrameNumber()+" reason "+f.getReason());
+                                }
+                                @Override public void onCaptureBufferLost(CameraCaptureSession ss,CaptureRequest rq,Surface target,long frame){
+                                    if(g==generation&&failures++<6)log("Alternate buffer lost: "+rq.getTag()+" frame "+frame);
+                                }
+                            },ui);
+                            status.setText("Alternating A → B in one session; waiting for both feeds");
+                            log("Alternating session "+d.getId()+" | A="+names[0]+" B="+names[1]+" | one output per request");
+                        }else{
+                            s.setRepeatingRequest(req.build(),null,ui);
+                            status.setText("Streaming "+p+" | Match FOV is display crop only");log("Streaming session "+d.getId());
+                        }
+                    }catch(Exception e){fail(g,"Repeating request: "+e);}
                 }
                 public void onConfigureFailed(CameraCaptureSession s){s.close();fail(g,"Session rejected by camera HAL. Try another pair or lower resolution.");}
             });
@@ -238,14 +268,16 @@ public class MainActivity extends Activity {
             long a,b;synchronized(times){a=times[0];b=times[1];}
             String dt=a==0||b==0?"—":String.format(Locale.US,"%.1f ms",Math.abs(a-b)/1e6);
             double af=views[0].fps(),bf=views[1].fps();
-            stats.setText(captureMode==0?String.format(Locale.US,"A %.1f / B %.1f FPS | Δ %s",af,bf,dt):
+            stats.setText((captureMode==BOTH||captureMode==ALTERNATE)?String.format(Locale.US,"A %.1f / B %.1f FPS | Δ %s",af,bf,dt):
                     String.format(Locale.US,"%s %.1f FPS",captureMode==1?"A":"B",captureMode==1?af:bf));
             boolean aGreen=views[0].isGreen(),bGreen=views[1].isGreen();
             for(int i=0;i<2;i++)if((i==0?aGreen:bGreen)&&!greenReported[i]){
                 greenReported[i]=true;log("Camera "+names[i]+" produced consecutive flat green frames.");
             }
             if(aGreen||bGreen)status.setText((aGreen?(bGreen?"Both cameras":"Camera A"):"Camera B")+" returned flat green frames; buffers are arriving but the image is unusable. Try a single stream or another pair.");
-            else if(captureMode==0&&a!=0&&b!=0)status.setText("Both streams delivering buffers | Δ latest timestamp (not paired)");
+            else if(captureMode==ALTERNATE&&a!=0&&b!=0)status.setText("Alternating buffers | Δ latest timestamp only; not synchronized stereo");
+            else if(captureMode==ALTERNATE&&(a!=0||b!=0))status.setText("Alternate mode: waiting for camera "+(a==0?"A":"B")+" buffers");
+            else if(captureMode==BOTH&&a!=0&&b!=0)status.setText("Both streams delivering buffers | Δ latest timestamp (not paired)");
             else if((captureMode==1&&a!=0)||(captureMode==2&&b!=0))status.setText("Single camera delivering buffers");
         }else stats.setText("30 FPS target");
         ui.postDelayed(this,1000);
