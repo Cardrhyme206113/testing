@@ -20,7 +20,7 @@ final class HandTexture {
         if(stamp==0||stamp==atStamp||now-sent<95000000L||!target.gpuBusy.compareAndSet(false,true))return;
         boolean posted=false;
         try{
-            int nw=256,nh=Math.max(112,Math.min(256,Math.round(nw*camera.height/(float)camera.width)));
+            int nw=320,nh=Math.max(128,Math.min(320,Math.round(nw*camera.height/(float)camera.width)));
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,fbo);GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             if(w!=nw||h!=nh){
                 w=nw;h=nh;bytes=ByteBuffer.allocateDirect(w*h*4);

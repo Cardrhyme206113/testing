@@ -35,16 +35,21 @@ final class Workspace {
         float[] relative=Calibration.ID;
         if(latest!=null){
             if(follow==null)follow=latest.clone();
-            if(!dragging&&!resizing)follow=Calibration.interp(follow,latest,1-(float)Math.exp(-dt/.34f));
+            if(!dragging&&!resizing)follow=Calibration.interp(follow,latest,HandRay.followFactor(follow,latest,dt));
             relative=Calibration.viewToFrame(display,display,Calibration.matrix(follow),Calibration.matrix(latest));
         }
         paneMatrix=Calibration.mul(Calibration.transpose(rotate(yaw,pitch)),relative);
         if(s==null||focal==null||now-s.arrived>420000000L){
             shown=false;dragging=false;resizing=false;latched=false;cursor.reset();return;
         }
-        float[] hand=apply(handToNow,(s.x-focal[2])/focal[0],(focal[3]-s.y)/focal[1],-1);
-        if(hand[2]>=-.1f){shown=false;return;}
-        float hx=hand[0]/(-hand[2])/fit,hy=hand[1]/(-hand[2])/fit;
+        float[] tip=apply(handToNow,(s.tipX-focal[2])/focal[0],(focal[3]-s.tipY)/focal[1],-1);
+        float[] joint=apply(handToNow,(s.joints[12]-focal[2])/focal[0],(focal[3]-s.joints[13])/focal[1],-1);
+        if(tip[2]>=-.1f||joint[2]>=-.1f){shown=false;return;}
+        float tx=tip[0]/(-tip[2]*fit),ty=tip[1]/(-tip[2]*fit);
+        float jx=joint[0]/(-joint[2]*fit),jy=joint[1]/(-joint[2]*fit);
+        float dist=HandRay.distance(s.palmWidth/focal[0]);
+        float[] aim=HandRay.aim(tx,ty,jx,jy,dist,s.tipZ/focal[0],s.jointZ/focal[0]);
+        float hx=aim[0],hy=aim[1];
         if(s.serial!=serial){
             serial=s.serial;
             int before=cursor.state;
@@ -83,8 +88,7 @@ final class Workspace {
             }
         }
         float[] hit=apply(paneMatrix,cursor.x,cursor.y,-1);
-        float[] tip=apply(handToNow,(s.tipX-focal[2])/focal[0],(focal[3]-s.tipY)/focal[1],-1);
-        float[] start=apply(paneMatrix,tip[0]/(Math.max(.1f,-tip[2])*fit),tip[1]/(Math.max(.1f,-tip[2])*fit),-1);
+        float[] start=apply(paneMatrix,tx,ty,-1);
         shown=hit[2]<-.1f;
         if(shown){
             pointX=latched&&!dragging&&!resizing?latchX:hit[0]/(-hit[2]);pointY=latched&&!dragging&&!resizing?latchY:hit[1]/(-hit[2]);

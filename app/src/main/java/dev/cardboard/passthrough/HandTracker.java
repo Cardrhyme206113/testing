@@ -32,12 +32,12 @@ final class HandTracker {
     int measured,serial;
     float fps;
     static final class Sample {
-        final float x,y,tipX,tipY,ratio;
+        final float x,y,tipX,tipY,ratio,palmWidth,tipZ,jointZ;
         final float[] joints;
         final long sensor,arrived;
         final int serial;
-        Sample(float x,float y,float tipX,float tipY,float ratio,float[] joints,long sensor,long arrived,int serial){
-            this.x=x;this.y=y;this.tipX=tipX;this.tipY=tipY;this.ratio=ratio;this.joints=joints;
+        Sample(float x,float y,float tipX,float tipY,float ratio,float palmWidth,float tipZ,float jointZ,float[] joints,long sensor,long arrived,int serial){
+            this.x=x;this.y=y;this.tipX=tipX;this.tipY=tipY;this.ratio=ratio;this.palmWidth=palmWidth;this.tipZ=tipZ;this.jointZ=jointZ;this.joints=joints;
             this.sensor=sensor;this.arrived=arrived;this.serial=serial;
         }
     }
@@ -108,7 +108,7 @@ final class HandTracker {
                 float gap=(float)Math.hypot((j[8]-j[16])*w,(j[9]-j[17])*h);
                 if(span>=6){
                     float tipX=j[16],tipY=j[17],gain=.55f;
-                    sample=new Sample(tipX+gain*(tipX-j[12]),tipY+gain*(tipY-j[13]),tipX,tipY,gap/span,j,sensor,time,++serial);
+                    sample=new Sample(tipX+gain*(tipX-j[12]),tipY+gain*(tipY-j[13]),tipX,tipY,gap/span,span/w,l.get(8).z()*upright.getWidth()/w,l.get(6).z()*upright.getWidth()/w,j,sensor,time,++serial);
                 }else sample=null;
             }
             if(stat==0)stat=time;

@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
         LinearLayout handOptions=new LinearLayout(this);
         CheckBox showBones=new CheckBox(this);showBones.setText("Show detected hand");showBones.setChecked(prefs.getBoolean("skeleton",true));
         showBones.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("skeleton",on).apply());handOptions.addView(showBones);
-        CheckBox textureHand=new CheckBox(this);textureHand.setText("Track from camera preview");textureHand.setChecked(prefs.getBoolean("forceTexture",false));
+        CheckBox textureHand=new CheckBox(this);textureHand.setText("Track from camera preview");textureHand.setChecked(prefs.getBoolean("forceTexture",true));
         textureHand.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("forceTexture",on).apply());handOptions.addView(textureHand);
         menu.addView(handOptions);
         menu.addView(text("Workspace: hold up an open palm to start. A blue outline shows what the model sees. Point with your index finger and pinch to click. Pinch the top handle to move it, or the lower-right corner to resize. Dock: back, browser, address, scroll up/down.",13,0xff38495d));
@@ -216,7 +216,7 @@ public final class MainActivity extends Activity {
                     &&mode.getRefreshRate()>fast.getRefreshRate())fast=mode;
             lp.preferredDisplayModeId=fast.getModeId();getWindow().setAttributes(lp);
             if(!grid){
-                if(work){hands=new HandTracker(this,prefs.getBoolean("forceTexture",false));workspace=new Workspace(this);}
+                if(work){hands=new HandTracker(this,prefs.getBoolean("forceTexture",true));workspace=new Workspace(this);}
                 pipe=new CameraPipe((CameraManager)getSystemService(CAMERA_SERVICE),hands);
                 head=new HeadPose((SensorManager)getSystemService(SENSOR_SERVICE));head.start();
             }

@@ -120,6 +120,9 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 float ring=1.0-smoothstep(.003,.006,abs(length(p-vec2(0.0,.005))-.033));
                 rgb=mix(rgb,vec3(.20,.35,.60),ring);
             }
+            return rgb;
+        }
+        vec3 dockColor(vec3 rgb,vec2 p){
             float dock=box(p-vec2(0.0,-.373),vec2(.302,.064),.037);
             rgb=mix(rgb,vec3(.92,.93,.95),dock*.95);
             float tile=box(p-vec2(-.115,-.373),vec2(.044,.042),.014);
@@ -134,6 +137,9 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             if(abs(t.x)<.018&&abs(t.y+abs(t.x)*.68)<.0035)mark=1.0;
             if(abs(b.x)<.018&&abs(b.y-abs(b.x)*.68)<.0035)mark=1.0;
             rgb=mix(rgb,vec3(.18,.24,.34),mark);
+            return rgb;
+        }
+        vec3 cursorColor(vec3 rgb,vec2 p){
             if(showCursor>.5){
                 vec2 ab=cursor.xy-cursor.zw;
                 float r=clamp(dot(p-cursor.zw,ab)/max(.00001,dot(ab,ab)),0.0,1.0);
@@ -183,7 +189,14 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             if(workMode>.5){
                 vec3 wd=workMat*vec3(ray,-1.0);
                 vec3 origin=workMat*vec3((right?.5:-.5)*eyeVerticalAndSpacing.y,0.0,0.0);
-                if(wd.z<-.1)rgb=workspaceColor(rgb,origin.xy+wd.xy*((-1.0-origin.z)/wd.z));
+                if(wd.z<-.1){
+                    vec2 panePoint=origin.xy+wd.xy*((-1.0-origin.z)/wd.z);
+                    vec2 dockPoint=(origin.xy+wd.xy*((-.65-origin.z)/wd.z))/.65;
+                    rgb=workspaceColor(rgb,panePoint);
+                    rgb=dockColor(rgb,dockPoint);
+                    bool onDock=abs(cursor.x)<.30&&cursor.y<-.31&&cursor.y>-.44;
+                    rgb=cursorColor(rgb,onDock?dockPoint:panePoint);
+                }
                 rgb=handOverlay(rgb,ray);
             }
             gl_FragColor=vec4(rgb*smoothstep(0.0,.037,vis),1.0);
@@ -284,6 +297,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         CameraPipe.Info info=grid?null:pipe.info;
         if(source!=null&&pending.getAndSet(false)){
             try{
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
                 source.updateTexImage();source.getTransformMatrix(textureMatrix);
                 long next=source.getTimestamp();
                 if(next!=stamp){stamp=next;frames++;atFrame=null;}
@@ -302,8 +316,15 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,texture);
         GLES20.glUniform1i(u("video"),0);
         if(webSource!=null&&webDirty.getAndSet(false)){
+            // updateTexImage implicitly binds the new external texture on the active unit.
+            // Keep the browser's latching on unit 1; never overwrite camera sampler unit 0.
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             try{webSource.updateTexImage();webSource.getTransformMatrix(webMatrix);webReady=true;}
             catch(IllegalStateException ignored){}
+            finally{
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,texture);
+            }
         }
         GLES20.glUniform1i(u("webFeed"),workspace==null?0:1);
         GLES20.glUniform1i(u("hud"),2);
