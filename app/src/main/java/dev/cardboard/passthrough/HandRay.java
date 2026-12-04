@@ -12,7 +12,8 @@ final class HandRay {
         float forward=dz0-dz1; // increasing distance is away from the camera
         if(forward>.010f){
             float along=clamp((1-dz0)/forward,0,9);
-            float ix=tx*dz0+along*(tx*dz0-jx*dz1),iy=ty*dz0+along*(ty*dz0-jy*dz1);
+            float depth=dz0+along*forward;
+            float ix=(tx*dz0+along*(tx*dz0-jx*dz1))/depth,iy=(ty*dz0+along*(ty*dz0-jy*dz1))/depth;
             float weight=clamp((forward-.010f)*18,.08f,.52f);
             ax+=weight*clamp(ix-ax,-.24f,.24f);
             ay+=weight*clamp(iy-ay,-.24f,.24f);
