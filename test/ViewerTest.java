@@ -40,13 +40,6 @@ public final class ViewerTest {
         // The shader inverse samples the input's right ray for the output's up ray.
         check(close(ccw[3],1)&&close(ccw[4],0),"Xiaomi ultrawide correction moves image right to image top");
         check(Calibration.defaultRotation(true,false)==0&&Calibration.defaultRotation(false,true)==0,"main and other devices still use metadata");
-        var fps=new Calibration.FrameRate();
-        for(int i=0;i<72;i++){long t=1_000_000_000L+16_666_667L*i;fps.add(t);fps.add(t);}
-        check(close(fps.value,60),"60 FPS sampled by monotonic sensor time; duplicates ignored");
-        fps.reset();
-        for(int i=0;i<36;i++)fps.add(1_000_000_000L+33_333_333L*i);
-        check(close(fps.value,30),"30 FPS distinguished after reopening");
         System.out.println("All viewer math tests passed.");
-
     }
 }

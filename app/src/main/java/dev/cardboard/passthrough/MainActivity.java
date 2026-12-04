@@ -92,24 +92,9 @@ public final class MainActivity extends Activity {
         wide.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("wide",on).apply());opts.addView(wide);
         CheckBox warp=new CheckBox(this);warp.setText("Gyro reprojection");warp.setChecked(prefs.getBoolean("warp",true));
         warp.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("warp",on).apply());opts.addView(warp);
-        TextView fovLabel=text("Angular window",14,0xffd8e5ef);fovLabel.setGravity(Gravity.CENTER_VERTICAL);opts.addView(fovLabel);
-        Spinner menuFov=new Spinner(this,Spinner.MODE_DIALOG);
-        String[] fovs={"Full Cardboard view","52° • more reserve","60° • balanced","70° • wide"};
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,fovs);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);menuFov.setAdapter(adapter);
-        menuFov.setSelection(Math.max(0,Math.min(3,prefs.getInt("fov-v2",0))));opts.addView(menuFov);
-        menuFov.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> a,View v,int p,long id){prefs.edit().putInt("fov-v2",p).apply();}
-            @Override public void onNothingSelected(AdapterView<?> a){}
-        });
         menu.addView(opts);
-        LinearLayout extra=new LinearLayout(this);
-        CheckBox fast=new CheckBox(this);fast.setText("Try 60 FPS");
-        fast.setChecked(prefs.getBoolean("camera60",false));
-        fast.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("camera60",on).apply());extra.addView(fast);
-        extra.addView(action("Camera orientation",this::rotationMenu));
-        menu.addView(extra);
-        menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. Full Cardboard view is the default. Volume Up rotates the camera by 90°. Tap the screen, Volume Down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xffb8cadd));
+        menu.addView(action("Camera orientation",this::rotationMenu));
+        menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. The camera fills the calibrated eye areas. Volume Up rotates the camera by 90°. Tap the screen, Volume Down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xffb8cadd));
         setContentView(scroll);
     }
     String rotationKey(){return prefs.getBoolean("wide",true)?"rotation-v3-wide":"rotation-v3-main";}
@@ -219,9 +204,8 @@ public final class MainActivity extends Activity {
                 pipe=new CameraPipe((CameraManager)getSystemService(CAMERA_SERVICE));
                 head=new HeadPose((SensorManager)getSystemService(SENSOR_SERVICE));head.start();
             }
-            int[] degrees={0,52,60,70};
-            renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),prefs.getBoolean("camera60",false),
-              degrees[Math.max(0,Math.min(3,prefs.getInt("fov-v2",0)))],display.getRotation()*90,cameraRotation(),
+            renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),
+              display.getRotation()*90,cameraRotation(),
               Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1));
             view=new GLSurfaceView(this);view.setEGLContextClientVersion(2);
             view.setEGLConfigChooser(8,8,8,0,0,0);

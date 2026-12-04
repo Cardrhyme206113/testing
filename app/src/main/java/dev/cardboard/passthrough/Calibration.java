@@ -131,19 +131,5 @@ final class Calibration {
         return Math.min(1,Math.min(camera[0]/x,camera[1]/y));
     }
     static int defaultRotation(boolean xiaomi14TPro,boolean wide){return xiaomi14TPro&&wide?270:0;}
-    static final class FrameRate {
-        long first,last;int samples;float value;
-        void reset(){first=last=0;samples=0;value=0;}
-        float add(long t){
-            if(t<=0||t<=last)return value;
-            last=t;
-            if(first==0){first=t;return value;}
-            samples++;
-            if(t-first>=900000000L){
-                value=(float)(samples*1e9/(t-first));first=t;samples=0;
-            }
-            return value;
-        }
-    }
     static final float[] ID={1,0,0,0,1,0,0,0,1};
 }

@@ -15,4 +15,4 @@ V0.2: Full eye views by default, with a uniform crop, original optical boundarie
 
 V0.3: Xiaomi 14T Pro ultrawide starts with a counterclockwise quarter-turn; orientation overrides are stored per lens.
 
-V0.4: Optional regular-session 60 FPS probe via public Camera2 and record template. Measures sensor timestamp frequency, stream delivery, and rendering separately. A rejected request, sustained sensor rate below 49 FPS, or wrong lens on the trial triggers a single 30 FPS restart. Keep the 60 FPS probe off if the vendor HAL is unstable.
+V0.5: Only the calibrated Cardboard mask is used. Video always targets the same eye region, with a uniform camera crop if needed. The 60 FPS trial and the smaller angular window modes are not included.
