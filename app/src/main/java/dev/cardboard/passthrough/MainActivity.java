@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     CameraPipe pipe;
     HeadPose head;
     HandTracker hands;
+    DepthEngine depth;
     Workspace workspace;
     ViewerRenderer renderer;
     GLSurfaceView view;
@@ -96,6 +97,10 @@ public final class MainActivity extends Activity {
         CheckBox textureHand=new CheckBox(this);textureHand.setText("Track from camera preview");textureHand.setChecked(prefs.getBoolean("forceTexture",true));
         textureHand.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("forceTexture",on).apply());handOptions.addView(textureHand);
         menu.addView(handOptions);
+        CheckBox sceneDepth=new CheckBox(this);sceneDepth.setText("AI depth: stereo preview + touch assist");
+        sceneDepth.setChecked(prefs.getBoolean("ai-depth",true));
+        sceneDepth.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("ai-depth",on).apply());
+        menu.addView(sceneDepth);
         menu.addView(text("Touch workspace: reach to the panel, tap with your index finger, and pull back to release. Slide a finger to scroll, or drag the title bar to move the pane. Volume Up calibrates a fingertip held 40 cm away.",13,0xff38495d));
         LinearLayout opts=new LinearLayout(this);
         CheckBox wide=new CheckBox(this);wide.setText("Ultrawide");wide.setChecked(prefs.getBoolean("wide",true));
@@ -217,12 +222,13 @@ public final class MainActivity extends Activity {
             lp.preferredDisplayModeId=fast.getModeId();getWindow().setAttributes(lp);
             if(!grid){
                 if(work){hands=new HandTracker(this,prefs.getBoolean("forceTexture",true));workspace=new Workspace(this);}
+                if(prefs.getBoolean("ai-depth",true))depth=new DepthEngine(this);
                 pipe=new CameraPipe((CameraManager)getSystemService(CAMERA_SERVICE),hands);
                 head=new HeadPose((SensorManager)getSystemService(SENSOR_SERVICE));head.start();
             }
             renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),
               display.getRotation()*90,cameraRotation(),
-              Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1),workspace,hands,prefs.getBoolean("skeleton",true));
+              Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1),workspace,hands,prefs.getBoolean("skeleton",true),depth);
             view=new GLSurfaceView(this);view.setEGLContextClientVersion(2);
             view.setEGLConfigChooser(8,8,8,0,0,0);
             view.setRenderer(renderer);view.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
@@ -247,6 +253,7 @@ public final class MainActivity extends Activity {
         if(renderer!=null)renderer.finished=true;
         if(workspace!=null){workspace.close();workspace=null;}
         if(hands!=null){hands.stop();hands=null;}
+        if(depth!=null){depth.stop();depth=null;}
         if(pipe!=null){pipe.stop();pipe=null;}
         if(head!=null){head.stop();head=null;}
         if(view!=null){

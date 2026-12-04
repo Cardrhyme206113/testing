@@ -36,6 +36,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         uniform samplerExternalOES webFeed;
         uniform mat4 webMatrix;
         uniform sampler2D hud;
+        uniform sampler2D sceneDepth;
+        uniform float depthMix;
         uniform vec2 handPts[21];
         uniform vec4 handBox;
         uniform float handVisible;
@@ -177,6 +179,17 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                     vec2 uv=cam.zw+cam.xy*corrected;
                     float edge=min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y));
                     if(edge>=.002){
+                        if(depthMix>0.0&&edge>.015){
+                            float disp=texture2D(sceneDepth,uv).r*4.0;
+                            float leftD=texture2D(sceneDepth,uv-vec2(.021,0.0)).r*4.0;
+                            float rightD=texture2D(sceneDepth,uv+vec2(.021,0.0)).r*4.0;
+                            float confidence=1.0-smoothstep(.30,.90,max(abs(leftD-disp),abs(rightD-disp)));
+                            float baseline=(right?.5:-.5)*eyeVerticalAndSpacing.y;
+                            vec3 shifted=q+rotation*vec3(baseline*disp*depthMix*confidence,0.0,0.0);
+                            vec2 xy=vec2(shifted.x,-shifted.y)/max(.05,-shifted.z);
+                            vec2 candidate=uv+cam.xy*(xy-n);
+                            if(min(min(candidate.x,candidate.y),min(1.0-candidate.x,1.0-candidate.y))>.003)uv=candidate;
+                        }
                         vec2 t=(textureMatrix*vec4(uv.x,1.0-uv.y,0.0,1.0)).xy;
                         rgb=texture2D(video,t).rgb*smoothstep(.002,.030,edge);
                     }
@@ -203,6 +216,9 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     final CameraPipe pipe;
     final Workspace workspace;
     final HandTracker hands;
+    final DepthEngine depth;
+    DepthEngine.Frame uploadedDepth;
+    int sceneTex;
     final boolean skeleton;
     HandTexture fallback;
     boolean fallbackFailed;
@@ -233,8 +249,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     volatile boolean finished;
     ViewerRenderer(MainActivity a,Calibration c,HeadPose p,CameraPipe pipe,boolean grid,boolean wide,
                    boolean warp,int displayAngle,int rotationAdjust,float xdpi,float ydpi,float screenMm,float focalAdjust,
-                   Workspace workspace,HandTracker hands,boolean skeleton){
-        activity=a;profile=c;pose=p;this.pipe=pipe;this.workspace=workspace;this.hands=hands;this.skeleton=skeleton;this.grid=grid;this.wide=wide;this.warp=warp;
+                   Workspace workspace,HandTracker hands,boolean skeleton,DepthEngine depth){
+        activity=a;profile=c;pose=p;this.pipe=pipe;this.workspace=workspace;this.hands=hands;this.skeleton=skeleton;this.depth=depth;this.grid=grid;this.wide=wide;this.warp=warp;
         this.displayAngle=displayAngle;this.rotationAdjust=rotationAdjust;this.xdpi=xdpi;this.ydpi=ydpi;this.screenMm=screenMm;this.focalAdjust=focalAdjust;
         quad=ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(new float[]{-1,-1,1,-1,-1,1,1,1}).position(0);
@@ -279,6 +295,14 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 hudBitmap=Bitmap.createBitmap(620,60,Bitmap.Config.ARGB_8888);
                 workspace.attach(webSource);
             }
+            if(depth!=null){
+                GLES20.glGenTextures(1,names,0);sceneTex=names[0];
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,sceneTex);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE);
+            }
             pipe.start(source,wide);
             statStart=SystemClock.elapsedRealtimeNanos();
         }catch(Exception e){program=0;diag="Renderer: "+e.getMessage();activity.showRendererError(diag);}
@@ -298,13 +322,18 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 if(next!=stamp){stamp=next;frames++;atFrame=null;}
             }catch(IllegalStateException ignored){}
         }
-        if(hands!=null&&info!=null){
-            hands.rotation=Math.floorMod(info.sensor+rotationAdjust-displayAngle,360);
+        if((hands!=null||depth!=null)&&info!=null){
+            int upright=Math.floorMod(info.sensor+rotationAdjust-displayAngle,360);
+            if(hands!=null)hands.rotation=upright;
             long inputNow=SystemClock.elapsedRealtimeNanos();
-            if(!fallbackFailed&&hands.wantsTexture(inputNow))try{
+            HandTracker tracker=hands!=null&&hands.wantsTexture(inputNow)?hands:null;
+            if(!fallbackFailed&&(tracker!=null||depth!=null))try{
                 if(fallback==null)fallback=new HandTexture();
-                fallback.copy(hands,info,texture,textureMatrix,stamp,inputNow,w,h);
-            }catch(RuntimeException e){fallbackFailed=true;hands.note="Preview texture input unavailable";}
+                fallback.copy(tracker,depth,info,texture,textureMatrix,stamp,inputNow,w,h,upright);
+            }catch(RuntimeException e){
+                fallbackFailed=true;if(hands!=null)hands.note="Preview texture input unavailable";
+                if(depth!=null)depth.note="Depth preview unavailable";
+            }
         }
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
@@ -323,6 +352,17 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         }
         GLES20.glUniform1i(u("webFeed"),workspace==null?0:1);
         GLES20.glUniform1i(u("hud"),2);
+        GLES20.glUniform1i(u("sceneDepth"),3);
+        DepthEngine.Frame scene=depth==null?null:depth.latest;
+        if(scene!=null){
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE3);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,sceneTex);
+            if(scene!=uploadedDepth){
+                scene.inverse.rewind();
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D,0,GLES20.GL_LUMINANCE,DepthEngine.N,DepthEngine.N,0,GLES20.GL_LUMINANCE,GLES20.GL_UNSIGNED_BYTE,scene.inverse);
+                uploadedDepth=scene;
+            }
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        }
         if(workspace!=null){
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,webOes);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
@@ -359,6 +399,16 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         int sensor=info==null?0:info.sensor+rotationAdjust;
         float[] rotation=info==null?Calibration.ID:Calibration.rotZ(sensor-displayAngle);
         float[] latest=pose==null?null:pose.latest(now);
+        float parallax=scene==null?0:DepthFusion.stereoWeight(now-scene.time);
+        if(parallax>0&&info!=null&&info.realtime&&latest!=null){
+            float[] old=pose.at(pipe.frameMid(scene.sensor));
+            if(old!=null){
+                float dot=0;for(int i=0;i<4;i++)dot+=old[i]*latest[i];
+                // Drop scene warping if the camera has turned too far since depth capture.
+                parallax*=DepthFusion.clamp((Math.abs(dot)-.9914f)/.0072f,0,1);
+            }
+        }
+        GLES20.glUniform1f(u("depthMix"),parallax);
         if(warp&&comparable){
             if(atFrame==null){float[] old=pose.at(pipe.frameMid(stamp));if(old!=null)atFrame=Calibration.matrix(old);}
             float[] q=latest;
@@ -376,7 +426,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             float[] hf=info==null?null:info.focal.clone();
             if(hf!=null){hf[0]*=focalAdjust;hf[1]*=focalAdjust;}
             float[] handToNow=Calibration.transpose(handRotation);
-            workspace.update(latest,displayAngle,hs,handToNow,hf,fit,now);
+            workspace.update(latest,displayAngle,hs,handToNow,hf,fit,parallax>0?scene:null,now);
             boolean valid=skeleton&&hs!=null&&hf!=null&&now-hs.arrived<420000000L;
             GLES20.glUniform1f(u("handVisible"),valid?1:0);
             if(valid){
@@ -410,6 +460,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 comparable?String.format(Locale.US," • newest frame age %.0f ms",(now-stamp)/1e6):"")
                 +String.format(Locale.US,"\nCamera/display: %d°/%d° • override %+d°",info==null?0:info.sensor,displayAngle,rotationAdjust);
             if(hands!=null)diag+="\n"+hands.note;
+            if(depth!=null)diag+=" • "+depth.note;
             draws=frames=warps=0;statStart=now;
         }
     }

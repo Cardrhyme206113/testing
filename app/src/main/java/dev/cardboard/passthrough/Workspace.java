@@ -47,7 +47,7 @@ final class Workspace {
         float a=(float)Math.cos(y),b=(float)Math.sin(y),c=(float)Math.cos(p),d=(float)Math.sin(p);
         return Calibration.mul(new float[]{a,0,-b,0,1,0,b,0,a},new float[]{1,0,0,0,c,d,0,-d,c});
     }
-    void update(float[] latest,int display,HandTracker.Sample s,float[] handToNow,float[] focal,float fit,long now){
+    void update(float[] latest,int display,HandTracker.Sample s,float[] handToNow,float[] focal,float fit,DepthEngine.Frame scene,long now){
         float dt=lastDraw==0?.016f:Math.min(.06f,(now-lastDraw)/1e9f);lastDraw=now;
         if(calibrationRequested){
             calibrationRequested=false;calibrationCount=0;calibrationUntil=now+8000000000L;
@@ -72,6 +72,12 @@ final class Workspace {
         if(!Float.isFinite(raw)){loseContact();return;}
         if(calibrationUntil!=0){calibrate(raw,now);return;}
         float depth=raw*depthScale;
+        if(scene!=null&&Math.abs(scene.sensor-s.sensor)<140000000L){
+            // Tap depth only if a local patch and the detected palm agree; treat it as a
+            // small correction, not a new contact sensor.
+            float tip=scene.at(s.tipX,s.tipY),palm=scene.at(s.joints[18],s.joints[19]);
+            depth=DepthFusion.touch(depth,wrist*depthScale,tip,palm);
+        }
         if(!depthReady){smoothedDepth=depth;depthReady=true;}
         else smoothedDepth+=.54f*(depth-smoothedDepth);
         float tx=ray[0]/(-ray[2]*fit),ty=ray[1]/(-ray[2]*fit);

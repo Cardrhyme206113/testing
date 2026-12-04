@@ -21,32 +21,38 @@ jobs:
       - name: Check hand-ray and head-follow logic
         run: |
           mkdir -p /tmp/cardboard
-          javac -d /tmp/cardboard app/src/main/java/dev/cardboard/passthrough/{Calibration,HandRay,PointerLogic,DirectTouch}.java test/{HandRayTest,PointerTest,DirectTouchTest}.java
+          javac -d /tmp/cardboard app/src/main/java/dev/cardboard/passthrough/{Calibration,HandRay,PointerLogic,DirectTouch,DepthFusion}.java test/{HandRayTest,PointerTest,DirectTouchTest,DepthFusionTest}.java
           java -cp /tmp/cardboard dev.cardboard.passthrough.HandRayTest
           java -cp /tmp/cardboard dev.cardboard.passthrough.PointerTest
           java -cp /tmp/cardboard dev.cardboard.passthrough.DirectTouchTest
+          java -cp /tmp/cardboard dev.cardboard.passthrough.DepthFusionTest
       - name: Fetch pinned hand model
         run: |
           mkdir -p app/src/main/assets
           curl --fail --location --retry 3 https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o app/src/main/assets/hand_landmarker.task
+      - name: Fetch pinned FastDepth model
+        run: |
+          curl --fail --location --retry 3 'https://media.githubusercontent.com/media/STMicroelectronics/stm32ai-modelzoo/e9fc1c2f6c980643a3ad0fcd5650da3580864580/depth_estimation/fastdepth/Public_pretrainedmodel_public_dataset/nyu_depthv2/fastdepth_224/fastdepth_224_int8.tflite' -o app/src/main/assets/fastdepth_224.tflite
+          echo 'e8957602750f16ac130210868f4403b38b4042f0d10c00b89ec03fc3dc840125  app/src/main/assets/fastdepth_224.tflite' | sha256sum -c
       - run: gradle :app:assembleDebug --no-daemon
       - name: Verify the exact APK before upload
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk CardboardTouch-v0.9-Xiaomi-arm64.apk
-          a=CardboardTouch-v0.9-Xiaomi-arm64.apk
+          cp app/build/outputs/apk/debug/app-debug.apk CardboardDepth-v0.10-Xiaomi-arm64.apk
+          a=CardboardDepth-v0.10-Xiaomi-arm64.apk
           buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$buildtools/apksigner" verify --verbose --print-certs "$a"
           "$buildtools/zipalign" -c -P 16 4 "$a"
           "$buildtools/aapt" dump badging "$a" > /tmp/arm64-badging.txt
           grep -E '^package:|^native-code:|^sdkVersion:|^targetSdkVersion:' /tmp/arm64-badging.txt
-          grep -q "name='dev.cardboard.passthrough.xiaomi.v09'" /tmp/arm64-badging.txt
+          grep -q "name='dev.cardboard.passthrough.xiaomi.v10'" /tmp/arm64-badging.txt
           grep -qx "native-code: 'arm64-v8a'" /tmp/arm64-badging.txt
           python - <<'PY'
           from zipfile import ZipFile, ZIP_DEFLATED
-          with ZipFile('CardboardTouch-v0.9-Xiaomi-arm64.apk') as apk:
+          with ZipFile('CardboardDepth-v0.10-Xiaomi-arm64.apk') as apk:
               assert apk.testzip() is None
               assert apk.getinfo('assets/hand_landmarker.task').file_size > 7_000_000
+              assert apk.getinfo('assets/fastdepth_224.tflite').file_size == 1680480
               native = [x for x in apk.infolist() if x.filename.startswith('lib/') and x.filename.endswith('.so')]
               assert native and all(x.filename.startswith('lib/arm64-v8a/') and x.compress_type == ZIP_DEFLATED for x in native)
               assert any('mediapipe' in x.filename for x in native)
@@ -59,16 +65,16 @@ jobs:
         with:
           name: Cardboard-Workspace-Xiaomi
           path: |
-            CardboardTouch-v0.9-Xiaomi-arm64.apk
-            CardboardTouch-v0.9-Xiaomi-arm64.apk.sha256
+            CardboardDepth-v0.10-Xiaomi-arm64.apk
+            CardboardDepth-v0.10-Xiaomi-arm64.apk.sha256
       - name: Publish direct Xiaomi APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=cardboard-passthrough-v0.9-xiaomi
-          a=CardboardTouch-v0.9-Xiaomi-arm64.apk
+          tag=cardboard-passthrough-v0.10-xiaomi
+          a=CardboardDepth-v0.10-Xiaomi-arm64.apk
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$a" "$a.sha256" --clobber
           else
-            gh release create "$tag" "$a" "$a.sha256" --target "$GITHUB_SHA" --title "Cardboard Touch v0.9 for Xiaomi (ARM64)" --notes "Single ARM64 APK with a separate application ID and compressed native libraries."
+            gh release create "$tag" "$a" "$a.sha256" --target "$GITHUB_SHA" --title "Cardboard Depth v0.10 for Xiaomi (ARM64)" --notes "Single ARM64 APK with a separate application ID and compressed native libraries."
           fi

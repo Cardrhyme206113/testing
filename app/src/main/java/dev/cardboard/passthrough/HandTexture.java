@@ -17,7 +17,13 @@ final class HandTexture {
         GLES20.glGenFramebuffers(1,status,0);fbo=status[0];GLES20.glGenTextures(1,status,0);rgba=status[0];
     }
     void copy(HandTracker target,CameraPipe.Info camera,int texture,float[] tm,long stamp,long now,int sw,int sh){
-        if(stamp==0||stamp==atStamp||now-sent<95000000L||!target.gpuBusy.compareAndSet(false,true))return;
+        copy(target,null,camera,texture,tm,stamp,now,sw,sh,0);
+    }
+    void copy(HandTracker target,DepthEngine depth,CameraPipe.Info camera,int texture,float[] tm,long stamp,long now,int sw,int sh,int angle){
+        if(stamp==0||stamp==atStamp||now-sent<74000000L)return;
+        boolean hand=target!=null&&target.gpuBusy.compareAndSet(false,true);
+        boolean scene=depth!=null&&depth.take(now);
+        if(!hand&&!scene)return;
         boolean posted=false;
         try{
             int nw=320,nh=Math.max(128,Math.min(320,Math.round(nw*camera.height/(float)camera.width)));
@@ -45,10 +51,13 @@ final class HandTexture {
                 int i=((h-1-y)*w+x)*4;
                 pixels[y*w+x]=0xff000000|((bytes.get(i)&255)<<16)|((bytes.get(i+1)&255)<<8)|(bytes.get(i+2)&255);
             }
-            sent=now;atStamp=stamp;target.submitTexture(pixels,w,h,stamp,now);posted=true;
+            sent=now;atStamp=stamp;
+            if(hand)target.submitTexture(pixels,w,h,stamp,now);
+            if(scene)depth.submit(pixels,w,h,angle,stamp,now);
+            posted=true;
         }finally{
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);GLES20.glViewport(0,0,sw,sh);
-            if(!posted)target.gpuBusy.set(false);
+            if(!posted){if(hand)target.gpuBusy.set(false);if(scene)depth.busy.set(false);}
         }
     }
     void release(){

@@ -24,3 +24,5 @@ V0.7 shows hand landmarks, live tracker diagnostics and a light-gray workspace. 
 Xiaomi V0.8: Latch the browser on its own GLES texture unit, place the browser at 1 m and dock at 0.65 m, add a follow dead zone, and prefer matching camera preview pixels for an estimated hand-relative ray. Relative accuracy and near-corner visibility still depend on monocular landmarks.
 
 Xiaomi V0.9: Contact-only fingertip UI at nominal 40 cm (dock 39 cm), real MotionEvent browser tap/slide, and title/corner manipulation. In workspace, Volume Up calibrates the fingertip distance using seven observations. Monocular contact is an estimate, not sensor-measured depth.
+
+Xiaomi v0.10 adds FastDepth (STMicroelectronics conversion, Apache-2.0, pinned 224px integer model) on a separate CPU worker. A shared camera sample supplies scene stereo warping and hand-relative contact assistance. Freshness and depth-edge checks limit distortion; the view falls back to mono if depth is unavailable. Neither a depth sensor nor ARCore is used.
