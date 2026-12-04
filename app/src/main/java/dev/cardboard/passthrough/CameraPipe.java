@@ -2,6 +2,8 @@ package dev.cardboard.passthrough;
 
 import android.annotation.SuppressLint;
 import android.graphics.Rect;
+import android.graphics.ImageFormat;
+import android.media.ImageReader;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.*;
 import android.hardware.camera2.params.StreamConfigurationMap;
@@ -24,7 +26,10 @@ final class CameraPipe {
     CameraDevice device;
     CameraCaptureSession session;
     Surface surface;
-    CameraPipe(CameraManager manager){this.manager=manager;thread.start();handler=new Handler(thread.getLooper());}
+    ImageReader handReader;
+    final HandTracker hands;
+    String handStatus="";
+    CameraPipe(CameraManager manager,HandTracker hands){this.manager=manager;this.hands=hands;thread.start();handler=new Handler(thread.getLooper());}
     static final class Info {
         final float[] focal,dist;
         final int sensor,width,height;
@@ -73,7 +78,7 @@ final class CameraPipe {
             manager.openCamera(id,new CameraDevice.StateCallback(){
                 public void onOpened(CameraDevice d){
                     if(stopped){d.close();return;}
-                    device=d;configure(d,logicalId,logical,sz,ratio,wantedWide,realtime,disableDistortion,wantWide);
+                    device=d;configure(d,logicalId,logical,sz,ratio,wantedWide,realtime,disableDistortion,wantWide,hands!=null);
                 }
                 public void onDisconnected(CameraDevice d){d.close();note="Camera disconnected";}
                 public void onError(CameraDevice d,int e){d.close();note="Camera error "+e;}
@@ -110,10 +115,29 @@ final class CameraPipe {
         return best;
     }
     void configure(CameraDevice d,String id,CameraCharacteristics logical,Size sz,float ratio,boolean wantPhysicalWide,
-                   boolean realtime,boolean disableDistortion,boolean requestedWide){
+                   boolean realtime,boolean disableDistortion,boolean requestedWide,boolean withHands){
         try{
             CaptureRequest.Builder b=d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             b.addTarget(surface);
+            List<Surface> targets=new ArrayList<>();targets.add(surface);
+            if(withHands){
+                StreamConfigurationMap map=logical.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                Size[] yy=map==null?null:map.getOutputSizes(ImageFormat.YUV_420_888);
+                Size best=null;double cost=Double.MAX_VALUE;
+                if(yy!=null)for(Size size:yy){
+                    double zoomAspect=(double)sz.getWidth()/sz.getHeight();
+                    if(size.getWidth()>640||size.getWidth()<240||Math.abs((double)size.getWidth()/size.getHeight()-zoomAspect)>.025)continue;
+                    double score=Math.abs(size.getWidth()-320);
+                    if(score<cost){cost=score;best=size;}
+                }
+                if(best!=null){
+                    handReader=ImageReader.newInstance(best.getWidth(),best.getHeight(),ImageFormat.YUV_420_888,3);
+                    handReader.setOnImageAvailableListener(hands::frames,hands.worker);
+                    Surface output=handReader.getSurface();targets.add(output);b.addTarget(output);
+                    handStatus="";
+                }else handStatus=" • no matching hand stream";
+            }
+            final boolean usingHands=targets.size()>1;
             if(Build.VERSION.SDK_INT>=30&&logical.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)!=null)
                 b.set(CaptureRequest.CONTROL_ZOOM_RATIO,ratio);
             // Keep the Camera2 stream in its native sensor orientation; orient it once in GLES.
@@ -129,7 +153,7 @@ final class CameraPipe {
                 b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
             if(has(logical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION),0))
                 b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF);
-            d.createCaptureSession(Collections.singletonList(surface),new CameraCaptureSession.StateCallback(){
+            d.createCaptureSession(targets,new CameraCaptureSession.StateCallback(){
                 public void onConfigured(CameraCaptureSession s){
                     if(stopped){s.close();return;}
                     session=s;
@@ -159,15 +183,30 @@ final class CameraPipe {
                                     note=(active==null?(wide?"Ultrawide requested; lens ID unreported":"Main requested")
                                         :(wide?"Ultrawide":"Main")+" lens "+active)
                                         +(requestedWide&&!wide?" (ultrawide not active)":"")+" • "+sz.getWidth()+"×"+sz.getHeight()
-                                        +(realtime?" • synchronized sensor clock":" • camera clock unknown");
+                                        +(realtime?" • synchronized sensor clock":" • camera clock unknown")+handStatus;
                                 }
                             }catch(Exception ex){note="Camera metadata: "+safe(ex);}
                         }
-                    },handler);}catch(Exception e){note="Repeating camera: "+safe(e);}
+                    },handler);}catch(Exception e){
+                        if(usingHands){s.close();disableHandStream();configure(d,id,logical,sz,ratio,wantPhysicalWide,realtime,disableDistortion,requestedWide,false);}
+                        else note="Repeating camera: "+safe(e);
+                    }
                 }
-                public void onConfigureFailed(CameraCaptureSession s){s.close();note="Camera refused the preview configuration";}
+                public void onConfigureFailed(CameraCaptureSession s){
+                    s.close();
+                    if(usingHands&&!stopped){disableHandStream();configure(d,id,logical,sz,ratio,wantPhysicalWide,realtime,disableDistortion,requestedWide,false);}
+                    else note="Camera refused the preview configuration";
+                }
             },handler);
-        }catch(Exception e){note="Configure: "+safe(e);}
+        }catch(Exception e){
+            if(withHands&&!stopped){disableHandStream();configure(d,id,logical,sz,ratio,wantPhysicalWide,realtime,disableDistortion,requestedWide,false);}
+            else note="Configure: "+safe(e);
+        }
+    }
+    void disableHandStream(){
+        if(handReader!=null){handReader.close();handReader=null;}
+        handStatus=" • camera declined hand stream";
+        if(hands!=null)hands.note="Camera declined the hand stream";
     }
     Info geometry(String camera,CameraCharacteristics logical,Size size,boolean realtime,boolean wide,boolean raw)throws Exception{
         CameraCharacteristics c;
@@ -201,7 +240,7 @@ final class CameraPipe {
     long frameMid(long t){Long v=centeredTimes.get(t);return v==null?t:v;}
     void stop(){
         stopped=true;
-        handler.post(()->{if(session!=null)session.close();if(device!=null)device.close();if(surface!=null)surface.release();thread.quitSafely();});
+        handler.post(()->{if(session!=null)session.close();if(device!=null)device.close();if(surface!=null)surface.release();if(handReader!=null)handReader.close();thread.quitSafely();});
     }
     static String safe(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
 }

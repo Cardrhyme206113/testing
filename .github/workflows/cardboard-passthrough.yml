@@ -19,6 +19,12 @@ jobs:
           mkdir -p /tmp/viewer-tests
           javac -d /tmp/viewer-tests app/src/main/java/dev/cardboard/passthrough/Calibration.java test/ViewerTest.java
           java -cp /tmp/viewer-tests dev.cardboard.passthrough.ViewerTest
+          javac -d /tmp/viewer-tests app/src/main/java/dev/cardboard/passthrough/PointerLogic.java test/PointerTest.java
+          java -cp /tmp/viewer-tests dev.cardboard.passthrough.PointerTest
+      - name: Fetch pinned MediaPipe Hand Landmarker model
+        run: |
+          mkdir -p app/src/main/assets
+          curl --fail --location --retry 3 https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o app/src/main/assets/hand_landmarker.task
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -32,8 +38,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk CardboardPassthrough.apk
-          if gh release view cardboard-passthrough-v0.5 >/dev/null 2>&1; then
-            gh release upload cardboard-passthrough-v0.5 CardboardPassthrough.apk --clobber
+          if gh release view cardboard-passthrough-v0.6 >/dev/null 2>&1; then
+            gh release upload cardboard-passthrough-v0.6 CardboardPassthrough.apk --clobber
           else
-            gh release create cardboard-passthrough-v0.5 CardboardPassthrough.apk --target "$GITHUB_SHA" --title "Cardboard Passthrough v0.5" --notes "Experimental single-camera Cardboard passthrough with optical viewer profiles and gyro reprojection."
+            gh release create cardboard-passthrough-v0.6 CardboardPassthrough.apk --target "$GITHUB_SHA" --title "Cardboard Passthrough v0.6" --notes "Experimental single-camera Cardboard passthrough with optical viewer profiles and gyro reprojection."
           fi

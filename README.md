@@ -16,3 +16,5 @@ V0.2: Full eye views by default, with a uniform crop, original optical boundarie
 V0.3: Xiaomi 14T Pro ultrawide starts with a counterclockwise quarter-turn; orientation overrides are stored per lens.
 
 V0.5: Only the calibrated Cardboard mask is used. Video always targets the same eye region, with a uniform camera crop if needed. The 60 FPS trial and the smaller angular window modes are not included.
+
+V0.6 removes no v0.5 capture features. An optional workspace layers a stereo panel and dock over the monoscopic camera view. The camera uses a second same-aspect, low-resolution YUV stream only in workspace mode, with hand inference on a latest-frame worker. Browser uses an Android VirtualDisplay backed by a hardware texture and a persistent first-party WebView profile. The cursor is an estimated ray from hand landmarks, not measured finger-to-surface contact. Rotation-following workspace has no room anchors or positional tracking.

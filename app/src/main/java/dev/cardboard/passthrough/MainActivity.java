@@ -24,6 +24,8 @@ public final class MainActivity extends Activity {
     final Handler ui=new Handler(Looper.getMainLooper());
     CameraPipe pipe;
     HeadPose head;
+    HandTracker hands;
+    Workspace workspace;
     ViewerRenderer renderer;
     GLSurfaceView view;
     Button run;
@@ -82,11 +84,13 @@ public final class MainActivity extends Activity {
         info=text("",13,0xffa1d6ef);
         updateInfo();menu.addView(info);
         LinearLayout buttons=new LinearLayout(this);
-        run=action("Start passthrough",()->openViewer(false));buttons.addView(run);
-        buttons.addView(action("Lens alignment grid",()->openViewer(true)));
+        run=action("Start passthrough",()->askViewer(false));buttons.addView(run);
+        buttons.addView(action("Lens alignment grid",()->openViewer(true,false)));
         buttons.addView(action("Import viewer QR",this::qrMenu));
         buttons.addView(action("Optics setup",this::optics));
         menu.addView(buttons);
+        menu.addView(action("Start hand workspace",()->askViewer(true)));
+        menu.addView(text("Workspace: point with your index finger and pinch to click. Pinch the top handle to move it, or the lower-right corner to resize. Dock: back, browser, address, scroll up/down.",13,0xffb8cadd));
         LinearLayout opts=new LinearLayout(this);
         CheckBox wide=new CheckBox(this);wide.setText("Ultrawide");wide.setChecked(prefs.getBoolean("wide",true));
         wide.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("wide",on).apply());opts.addView(wide);
@@ -185,11 +189,16 @@ public final class MainActivity extends Activity {
                 }catch(RuntimeException ex){toast("Invalid optical measurements. No changes made.");}
             }).show();
     }
-    void openViewer(boolean gridOnly){
-        if(view!=null)return;
-        if(!gridOnly&&checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+    boolean wantsWorkspace;
+    void askViewer(boolean work){
+        wantsWorkspace=work;
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA_ASK);return;
         }
+        openViewer(false,work);
+    }
+    void openViewer(boolean gridOnly,boolean work){
+        if(view!=null)return;
         grid=gridOnly;
         try{
             immersive(true);
@@ -201,12 +210,13 @@ public final class MainActivity extends Activity {
                     &&mode.getRefreshRate()>fast.getRefreshRate())fast=mode;
             lp.preferredDisplayModeId=fast.getModeId();getWindow().setAttributes(lp);
             if(!grid){
-                pipe=new CameraPipe((CameraManager)getSystemService(CAMERA_SERVICE));
+                if(work){hands=new HandTracker(this);workspace=new Workspace(this);}
+                pipe=new CameraPipe((CameraManager)getSystemService(CAMERA_SERVICE),hands);
                 head=new HeadPose((SensorManager)getSystemService(SENSOR_SERVICE));head.start();
             }
             renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),
               display.getRotation()*90,cameraRotation(),
-              Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1));
+              Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1),workspace,hands);
             view=new GLSurfaceView(this);view.setEGLContextClientVersion(2);
             view.setEGLConfigChooser(8,8,8,0,0,0);
             view.setRenderer(renderer);view.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
@@ -229,6 +239,8 @@ public final class MainActivity extends Activity {
     }
     void closeViewer(){
         if(renderer!=null)renderer.finished=true;
+        if(workspace!=null){workspace.close();workspace=null;}
+        if(hands!=null){hands.stop();hands=null;}
         if(pipe!=null){pipe.stop();pipe=null;}
         if(head!=null){head.stop();head=null;}
         if(view!=null){
@@ -240,7 +252,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int n,String[] p,int[] grants){
         super.onRequestPermissionsResult(n,p,grants);
-        if(n==CAMERA_ASK&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)openViewer(false);
+        if(n==CAMERA_ASK&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)openViewer(false,wantsWorkspace);
     }
     @Override public void onBackPressed(){if(view!=null)exitViewer();else super.onBackPressed();}
     @Override public boolean onKeyDown(int key,KeyEvent e){
