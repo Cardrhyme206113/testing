@@ -32,8 +32,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk CardboardPassthrough.apk
-          if gh release view cardboard-passthrough-v0.3 >/dev/null 2>&1; then
-            gh release upload cardboard-passthrough-v0.3 CardboardPassthrough.apk --clobber
+          if gh release view cardboard-passthrough-v0.4 >/dev/null 2>&1; then
+            gh release upload cardboard-passthrough-v0.4 CardboardPassthrough.apk --clobber
           else
-            gh release create cardboard-passthrough-v0.3 CardboardPassthrough.apk --target "$GITHUB_SHA" --title "Cardboard Passthrough v0.3" --notes "Experimental single-camera Cardboard passthrough with optical viewer profiles and gyro reprojection."
+            gh release create cardboard-passthrough-v0.4 CardboardPassthrough.apk --target "$GITHUB_SHA" --title "Cardboard Passthrough v0.4" --notes "Experimental single-camera Cardboard passthrough with optical viewer profiles and gyro reprojection."
           fi

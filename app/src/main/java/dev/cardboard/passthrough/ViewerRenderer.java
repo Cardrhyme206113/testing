@@ -71,7 +71,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     final Calibration profile;
     final HeadPose pose;
     final CameraPipe pipe;
-    final boolean grid,wide,warp;
+    final boolean grid,wide,warp,try60;
     final int maxFov,displayAngle;
     volatile int rotationAdjust;
     final float xdpi,ydpi,screenMm, focalAdjust;
@@ -88,8 +88,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     volatile String diag="Waiting for camera or motion sensors";
     volatile boolean finished;
     ViewerRenderer(MainActivity a,Calibration c,HeadPose p,CameraPipe pipe,boolean grid,boolean wide,
-                   boolean warp,int maxFov,int displayAngle,int rotationAdjust,float xdpi,float ydpi,float screenMm,float focalAdjust){
-        activity=a;profile=c;pose=p;this.pipe=pipe;this.grid=grid;this.wide=wide;this.warp=warp;
+                   boolean warp,boolean try60,int maxFov,int displayAngle,int rotationAdjust,float xdpi,float ydpi,float screenMm,float focalAdjust){
+        activity=a;profile=c;pose=p;this.pipe=pipe;this.grid=grid;this.wide=wide;this.warp=warp;this.try60=try60;
         this.maxFov=maxFov;this.displayAngle=displayAngle;this.rotationAdjust=rotationAdjust;this.xdpi=xdpi;this.ydpi=ydpi;this.screenMm=screenMm;this.focalAdjust=focalAdjust;
         quad=ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(new float[]{-1,-1,1,-1,-1,1,1,1}).position(0);
@@ -115,7 +115,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             if(source!=null)throw new IllegalStateException("Display surface changed. Reopen viewer.");
             source=new SurfaceTexture(texture);
             source.setOnFrameAvailableListener(t->pending.set(true),pipe.handler);
-            pipe.start(source,wide);
+            pipe.start(source,wide,try60);
             statStart=SystemClock.elapsedRealtimeNanos();
         }catch(Exception e){program=0;diag="Renderer: "+e.getMessage();activity.showRendererError(diag);}
     }
@@ -175,10 +175,11 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         GLES20.glDisableVertexAttribArray(attribute);
         if(!grid&&++draws>0&&now-statStart>=1000000000L){
             double secs=(now-statStart)/1e9;
-            diag=String.format(Locale.US,"%s\n%.0f camera FPS • %.0f render FPS • %s%s",pipe.note,frames/secs,draws/secs,
+            diag=String.format(Locale.US,"%s\n%.0f sensor FPS • %.0f video FPS • %.0f render FPS • %s%s",pipe.note,pipe.sensorFps,frames/secs,draws/secs,
                 !warp?"warp disabled":warps>0?String.format(Locale.US,"warp %.0f%%",100.0*warps/draws):"warp not synchronized",
                 comparable?String.format(Locale.US," • newest frame age %.0f ms",(now-stamp)/1e6):"")
-                +String.format(Locale.US,"\nCamera/display: %d°/%d° • override %+d°",info==null?0:info.sensor,displayAngle,rotationAdjust);
+                +String.format(Locale.US,"\nCamera/display: %d°/%d° • override %+d°",info==null?0:info.sensor,displayAngle,rotationAdjust)
+                +(pipe.rateNote.isEmpty()?"":"\n"+pipe.rateNote);
             draws=frames=warps=0;statStart=now;
         }
     }

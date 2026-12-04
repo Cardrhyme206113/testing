@@ -103,7 +103,12 @@ public final class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> a){}
         });
         menu.addView(opts);
-        menu.addView(action("Camera orientation",this::rotationMenu));
+        LinearLayout extra=new LinearLayout(this);
+        CheckBox fast=new CheckBox(this);fast.setText("Try 60 FPS");
+        fast.setChecked(prefs.getBoolean("camera60",false));
+        fast.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("camera60",on).apply());extra.addView(fast);
+        extra.addView(action("Camera orientation",this::rotationMenu));
+        menu.addView(extra);
         menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. Full Cardboard view is the default. Volume Up rotates the camera by 90°. Tap the screen, Volume Down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xffb8cadd));
         setContentView(scroll);
     }
@@ -215,7 +220,7 @@ public final class MainActivity extends Activity {
                 head=new HeadPose((SensorManager)getSystemService(SENSOR_SERVICE));head.start();
             }
             int[] degrees={0,52,60,70};
-            renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),
+            renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),prefs.getBoolean("camera60",false),
               degrees[Math.max(0,Math.min(3,prefs.getInt("fov-v2",0)))],display.getRotation()*90,cameraRotation(),
               Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1));
             view=new GLSurfaceView(this);view.setEGLContextClientVersion(2);

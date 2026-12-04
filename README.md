@@ -14,3 +14,5 @@ Google Cardboard format and conventions: https://github.com/googlevr/cardboard/b
 V0.2: Full eye views by default, with a uniform crop, original optical boundaries, and no additional inner mask. Camera2 rotation/crop is requested off when supported, and Volume Up cycles a saved orientation correction. Narrower angular windows remain available for more rotation reserve.
 
 V0.3: Xiaomi 14T Pro ultrawide starts with a counterclockwise quarter-turn; orientation overrides are stored per lens.
+
+V0.4: Optional regular-session 60 FPS probe via public Camera2 and record template. Measures sensor timestamp frequency, stream delivery, and rendering separately. A rejected request, sustained sensor rate below 49 FPS, or wrong lens on the trial triggers a single 30 FPS restart. Keep the 60 FPS probe off if the vendor HAL is unstable.
