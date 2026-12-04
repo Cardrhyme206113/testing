@@ -2,6 +2,11 @@ package dev.cardboard.passthrough;
 public final class PointerTest {
     static void yes(boolean ok,String s){if(!ok)throw new AssertionError(s);System.out.println("PASS "+s);}
     public static void main(String[] args){
+        float[] raw=new float[2];
+        PointerLogic.unrotate(.3f,.6f,270,raw,0);
+        yes(Math.abs(raw[0]-.4f)<.001f&&Math.abs(raw[1]-.3f)<.001f,"Xiaomi rotated inference points map back to camera");
+        PointerLogic.unrotate(.7f,.4f,90,raw,0);
+        yes(Math.abs(raw[0]-.4f)<.001f&&Math.abs(raw[1]-.3f)<.001f,"clockwise inference points map back to camera");
         PointerLogic p=new PointerLogic();
         yes(p.update(.2f,.3f,.18f)==0&&p.update(.2f,.3f,.18f)==0,"a hand that enters already pinched cannot click");
         p.update(.2f,.3f,.8f);p.update(.2f,.3f,.8f);

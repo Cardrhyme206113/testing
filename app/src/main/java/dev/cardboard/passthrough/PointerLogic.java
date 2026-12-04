@@ -29,5 +29,13 @@ final class PointerLogic {
         if(distance>.002f){x+=alpha*(nextX-x);y+=alpha*(nextY-y);}
         return 0;
     }
+    static void unrotate(float u,float v,int degrees,float[] dest,int i){
+        switch(degrees){
+            case 90:dest[i]=v;dest[i+1]=1-u;break;
+            case 180:dest[i]=1-u;dest[i+1]=1-v;break;
+            case 270:dest[i]=1-v;dest[i+1]=u;break;
+            default:dest[i]=u;dest[i+1]=v;break;
+        }
+    }
     static float clamp(float n,float lo,float hi){return Math.min(hi,Math.max(lo,n));}
 }

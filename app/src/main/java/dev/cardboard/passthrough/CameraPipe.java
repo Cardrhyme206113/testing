@@ -78,7 +78,7 @@ final class CameraPipe {
             manager.openCamera(id,new CameraDevice.StateCallback(){
                 public void onOpened(CameraDevice d){
                     if(stopped){d.close();return;}
-                    device=d;configure(d,logicalId,logical,sz,ratio,wantedWide,realtime,disableDistortion,wantWide,hands!=null);
+                    device=d;configure(d,logicalId,logical,sz,ratio,wantedWide,realtime,disableDistortion,wantWide,hands!=null&&!hands.forceTexture);
                 }
                 public void onDisconnected(CameraDevice d){d.close();note="Camera disconnected";}
                 public void onError(CameraDevice d,int e){d.close();note="Camera error "+e;}
@@ -135,7 +135,10 @@ final class CameraPipe {
                     handReader.setOnImageAvailableListener(hands::frames,hands.worker);
                     Surface output=handReader.getSurface();targets.add(output);b.addTarget(output);
                     handStatus="";
-                }else handStatus=" • no matching hand stream";
+                }else{
+                    handStatus=" • no matching hand stream";
+                    hands.handStreamFailed=true;
+                }
             }
             final boolean usingHands=targets.size()>1;
             if(Build.VERSION.SDK_INT>=30&&logical.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)!=null)
@@ -206,7 +209,7 @@ final class CameraPipe {
     void disableHandStream(){
         if(handReader!=null){handReader.close();handReader=null;}
         handStatus=" • camera declined hand stream";
-        if(hands!=null)hands.note="Camera declined the hand stream";
+        if(hands!=null){hands.handStreamFailed=true;hands.note="Camera declined hand stream • trying texture";}
     }
     Info geometry(String camera,CameraCharacteristics logical,Size size,boolean realtime,boolean wide,boolean raw)throws Exception{
         CameraCharacteristics c;

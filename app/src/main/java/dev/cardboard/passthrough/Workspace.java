@@ -39,7 +39,7 @@ final class Workspace {
             relative=Calibration.viewToFrame(display,display,Calibration.matrix(follow),Calibration.matrix(latest));
         }
         paneMatrix=Calibration.mul(Calibration.transpose(rotate(yaw,pitch)),relative);
-        if(s==null||focal==null||now-s.arrived>240000000L){
+        if(s==null||focal==null||now-s.arrived>420000000L){
             shown=false;dragging=false;resizing=false;latched=false;cursor.reset();return;
         }
         float[] hand=apply(handToNow,(s.x-focal[2])/focal[0],(focal[3]-s.y)/focal[1],-1);

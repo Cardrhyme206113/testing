@@ -71,7 +71,7 @@ public final class MainActivity extends Activity {
     }
     void showMenu(){
         immersive(false);
-        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff101722);scroll.setFillViewport(true);
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xfff0f2f5);scroll.setFillViewport(true);
         LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);
         menu.setPadding(dp(20),dp(12),dp(20),dp(22));scroll.addView(menu);
         if(Build.VERSION.SDK_INT>=30)scroll.setOnApplyWindowInsetsListener((v,insets)->{
@@ -79,9 +79,9 @@ public final class MainActivity extends Activity {
             menu.setPadding(dp(20)+bars.left,dp(12)+bars.top,dp(20)+bars.right,dp(22)+bars.bottom);
             return insets;
         });
-        menu.addView(text("Cardboard Passthrough",25,0xffebf4ff));
-        menu.addView(text("Single-camera view in both eyes. Gyro corrects rotation, not head translation.",14,0xffb8cadd));
-        info=text("",13,0xffa1d6ef);
+        menu.addView(text("Cardboard Passthrough",25,0xff192433));
+        menu.addView(text("Single-camera view in both eyes. Gyro corrects rotation, not head translation.",14,0xff38495d));
+        info=text("",13,0xff235976);
         updateInfo();menu.addView(info);
         LinearLayout buttons=new LinearLayout(this);
         run=action("Start passthrough",()->askViewer(false));buttons.addView(run);
@@ -90,7 +90,13 @@ public final class MainActivity extends Activity {
         buttons.addView(action("Optics setup",this::optics));
         menu.addView(buttons);
         menu.addView(action("Start hand workspace",()->askViewer(true)));
-        menu.addView(text("Workspace: point with your index finger and pinch to click. Pinch the top handle to move it, or the lower-right corner to resize. Dock: back, browser, address, scroll up/down.",13,0xffb8cadd));
+        LinearLayout handOptions=new LinearLayout(this);
+        CheckBox showBones=new CheckBox(this);showBones.setText("Show detected hand");showBones.setChecked(prefs.getBoolean("skeleton",true));
+        showBones.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("skeleton",on).apply());handOptions.addView(showBones);
+        CheckBox textureHand=new CheckBox(this);textureHand.setText("Track from camera preview");textureHand.setChecked(prefs.getBoolean("forceTexture",false));
+        textureHand.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("forceTexture",on).apply());handOptions.addView(textureHand);
+        menu.addView(handOptions);
+        menu.addView(text("Workspace: hold up an open palm to start. A blue outline shows what the model sees. Point with your index finger and pinch to click. Pinch the top handle to move it, or the lower-right corner to resize. Dock: back, browser, address, scroll up/down.",13,0xff38495d));
         LinearLayout opts=new LinearLayout(this);
         CheckBox wide=new CheckBox(this);wide.setText("Ultrawide");wide.setChecked(prefs.getBoolean("wide",true));
         wide.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("wide",on).apply());opts.addView(wide);
@@ -98,7 +104,7 @@ public final class MainActivity extends Activity {
         warp.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("warp",on).apply());opts.addView(warp);
         menu.addView(opts);
         menu.addView(action("Camera orientation",this::rotationMenu));
-        menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. The camera fills the calibrated eye areas. Volume Up rotates the camera by 90°. Tap the screen, Volume Down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xffb8cadd));
+        menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. The camera fills the calibrated eye areas. Volume Up rotates the camera by 90°. Tap the screen, Volume Down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xff38495d));
         setContentView(scroll);
     }
     String rotationKey(){return prefs.getBoolean("wide",true)?"rotation-v3-wide":"rotation-v3-main";}
@@ -158,7 +164,7 @@ public final class MainActivity extends Activity {
         },"Viewer QR").start();
     }
     EditText field(LinearLayout l,String name,float value){
-        l.addView(text(name,13,0xffdbebf4));
+        l.addView(text(name,13,0xff253347));
         EditText e=new EditText(this);
         e.setSingleLine();e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
         e.setText(String.format(Locale.US,"%.4g",value));l.addView(e);return e;
@@ -210,13 +216,13 @@ public final class MainActivity extends Activity {
                     &&mode.getRefreshRate()>fast.getRefreshRate())fast=mode;
             lp.preferredDisplayModeId=fast.getModeId();getWindow().setAttributes(lp);
             if(!grid){
-                if(work){hands=new HandTracker(this);workspace=new Workspace(this);}
+                if(work){hands=new HandTracker(this,prefs.getBoolean("forceTexture",false));workspace=new Workspace(this);}
                 pipe=new CameraPipe((CameraManager)getSystemService(CAMERA_SERVICE),hands);
                 head=new HeadPose((SensorManager)getSystemService(SENSOR_SERVICE));head.start();
             }
             renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),
               display.getRotation()*90,cameraRotation(),
-              Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1),workspace,hands);
+              Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1),workspace,hands,prefs.getBoolean("skeleton",true));
             view=new GLSurfaceView(this);view.setEGLContextClientVersion(2);
             view.setEGLConfigChooser(8,8,8,0,0,0);
             view.setRenderer(renderer);view.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);

@@ -1,6 +1,10 @@
 package dev.cardboard.passthrough;
 
 import android.graphics.SurfaceTexture;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.opengl.*;
 import android.os.SystemClock;
 import java.nio.*;
@@ -31,31 +35,95 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         uniform vec4 cursor;
         uniform samplerExternalOES webFeed;
         uniform mat4 webMatrix;
+        uniform sampler2D hud;
+        uniform vec2 handPts[21];
+        uniform vec4 handBox;
+        uniform float handVisible;
+        float segmentDistance(vec2 pt,vec2 a,vec2 b){
+            vec2 d=b-a;
+            return length(pt-a-d*clamp(dot(pt-a,d)/max(dot(d,d),.000001),0.0,1.0));
+        }
         float box(vec2 p,vec2 size,float roundness){
             vec2 d=abs(p)-size+roundness;
             return 1.0-smoothstep(0.0,.004,length(max(d,0.0))+min(max(d.x,d.y),0.0)-roundness);
         }
+        vec3 handOverlay(vec3 rgb,vec2 ray){
+            if(handVisible<.5||ray.x<handBox.x||ray.y<handBox.y||ray.x>handBox.z||ray.y>handBox.w)return rgb;
+            float b=1.0;
+            b=min(b,segmentDistance(ray,handPts[0],handPts[1]));
+            b=min(b,segmentDistance(ray,handPts[1],handPts[2]));
+            b=min(b,segmentDistance(ray,handPts[2],handPts[3]));
+            b=min(b,segmentDistance(ray,handPts[3],handPts[4]));
+            b=min(b,segmentDistance(ray,handPts[0],handPts[5]));
+            b=min(b,segmentDistance(ray,handPts[5],handPts[6]));
+            b=min(b,segmentDistance(ray,handPts[6],handPts[7]));
+            b=min(b,segmentDistance(ray,handPts[7],handPts[8]));
+            b=min(b,segmentDistance(ray,handPts[5],handPts[9]));
+            b=min(b,segmentDistance(ray,handPts[9],handPts[10]));
+            b=min(b,segmentDistance(ray,handPts[10],handPts[11]));
+            b=min(b,segmentDistance(ray,handPts[11],handPts[12]));
+            b=min(b,segmentDistance(ray,handPts[9],handPts[13]));
+            b=min(b,segmentDistance(ray,handPts[13],handPts[14]));
+            b=min(b,segmentDistance(ray,handPts[14],handPts[15]));
+            b=min(b,segmentDistance(ray,handPts[15],handPts[16]));
+            b=min(b,segmentDistance(ray,handPts[13],handPts[17]));
+            b=min(b,segmentDistance(ray,handPts[17],handPts[18]));
+            b=min(b,segmentDistance(ray,handPts[18],handPts[19]));
+            b=min(b,segmentDistance(ray,handPts[19],handPts[20]));
+            b=min(b,segmentDistance(ray,handPts[17],handPts[0]));
+            float d=1.0;
+            d=min(d,length(ray-handPts[0]));
+            d=min(d,length(ray-handPts[1]));
+            d=min(d,length(ray-handPts[2]));
+            d=min(d,length(ray-handPts[3]));
+            d=min(d,length(ray-handPts[4]));
+            d=min(d,length(ray-handPts[5]));
+            d=min(d,length(ray-handPts[6]));
+            d=min(d,length(ray-handPts[7]));
+            d=min(d,length(ray-handPts[8]));
+            d=min(d,length(ray-handPts[9]));
+            d=min(d,length(ray-handPts[10]));
+            d=min(d,length(ray-handPts[11]));
+            d=min(d,length(ray-handPts[12]));
+            d=min(d,length(ray-handPts[13]));
+            d=min(d,length(ray-handPts[14]));
+            d=min(d,length(ray-handPts[15]));
+            d=min(d,length(ray-handPts[16]));
+            d=min(d,length(ray-handPts[17]));
+            d=min(d,length(ray-handPts[18]));
+            d=min(d,length(ray-handPts[19]));
+            d=min(d,length(ray-handPts[20]));
+            float bone=1.0-smoothstep(.0022,.0048,b);
+            float joint=1.0-smoothstep(.0055,.009,d);
+            rgb=mix(rgb,vec3(.035,.09,.13),max(1.0-smoothstep(.004,.0065,b),1.0-smoothstep(.008,.011,d))*.84);
+            return mix(rgb,vec3(.33,.90,1.0),max(bone,joint)*.95);
+        }
         vec3 workspaceColor(vec3 rgb,vec2 p){
+            if(abs(p.x)<.31&&p.y>.405&&p.y<.465){
+                vec2 uv=(p-vec2(-.31,.405))/vec2(.62,.060);
+                vec4 chip=texture2D(hud,vec2(uv.x,1.0-uv.y));
+                rgb=mix(rgb,chip.rgb,chip.a*.97);
+            }
             if(hasPanel>.5){
                 vec2 a=p/paneScale;
                 float bg=box(a-vec2(0.0,.045),vec2(.442,.335),.027);
-                rgb=mix(rgb,vec3(.065,.085,.125),bg*.97);
+                rgb=mix(rgb,vec3(.90,.92,.95),bg*.98);
                 if(abs(a.x)<.43&&a.y>-.28&&a.y<.29&&hasWebFrame>.5){
                     vec2 uv=(a-vec2(-.43,-.28))/vec2(.86,.57);
                     rgb=texture2D(webFeed,(webMatrix*vec4(uv,0.0,1.0)).xy).rgb;
                 }
-                rgb=mix(rgb,vec3(.72,.77,.87),box(a-vec2(0.0,.333),vec2(.067,.009),.008));
-                rgb=mix(rgb,vec3(.45,.55,.74),box(a-vec2(.421,-.268),vec2(.023,.022),.009)*.94);
+                rgb=mix(rgb,vec3(.38,.43,.50),box(a-vec2(0.0,.333),vec2(.067,.009),.008));
+                rgb=mix(rgb,vec3(.36,.48,.66),box(a-vec2(.421,-.268),vec2(.023,.022),.009)*.94);
             }else{
                 float hint=box(p-vec2(0.0,.005),vec2(.105,.064),.024);
-                rgb=mix(rgb,vec3(.07,.11,.19),hint*.86);
+                rgb=mix(rgb,vec3(.93,.95,.98),hint*.96);
                 float ring=1.0-smoothstep(.003,.006,abs(length(p-vec2(0.0,.005))-.033));
-                rgb=mix(rgb,vec3(.68,.84,1.0),ring);
+                rgb=mix(rgb,vec3(.20,.35,.60),ring);
             }
             float dock=box(p-vec2(0.0,-.373),vec2(.302,.064),.037);
-            rgb=mix(rgb,vec3(.054,.069,.105),dock*.90);
+            rgb=mix(rgb,vec3(.92,.93,.95),dock*.95);
             float tile=box(p-vec2(-.115,-.373),vec2(.044,.042),.014);
-            rgb=mix(rgb,vec3(.30,.50,.86),tile);
+            rgb=mix(rgb,vec3(.76,.84,.99),tile);
             vec2 g=p-vec2(-.115,-.373);
             float mark=1.0-smoothstep(.002,.005,abs(length(g)-.022));
             mark=max(mark,box(g,vec2(.019,.002),.001));
@@ -65,7 +133,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             if(abs(a.y)<.018&&abs(a.x-abs(a.y)*.68)<.0035)mark=1.0;
             if(abs(t.x)<.018&&abs(t.y+abs(t.x)*.68)<.0035)mark=1.0;
             if(abs(b.x)<.018&&abs(b.y-abs(b.x)*.68)<.0035)mark=1.0;
-            rgb=mix(rgb,vec3(.84,.89,.98),mark);
+            rgb=mix(rgb,vec3(.18,.24,.34),mark);
             if(showCursor>.5){
                 vec2 ab=cursor.xy-cursor.zw;
                 float r=clamp(dot(p-cursor.zw,ab)/max(.00001,dot(ab,ab)),0.0,1.0);
@@ -116,6 +184,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 vec3 wd=workMat*vec3(ray,-1.0);
                 vec3 origin=workMat*vec3((right?.5:-.5)*eyeVerticalAndSpacing.y,0.0,0.0);
                 if(wd.z<-.1)rgb=workspaceColor(rgb,origin.xy+wd.xy*((-1.0-origin.z)/wd.z));
+                rgb=handOverlay(rgb,ray);
             }
             gl_FragColor=vec4(rgb*smoothstep(0.0,.037,vis),1.0);
         }
@@ -126,6 +195,13 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     final CameraPipe pipe;
     final Workspace workspace;
     final HandTracker hands;
+    final boolean skeleton;
+    HandTexture fallback;
+    boolean fallbackFailed;
+    int hudTex;
+    Bitmap hudBitmap;
+    String hudLine="";
+    final float[] joints=new float[42];
     SurfaceTexture webSource;
     int webOes;
     final float[] webMatrix=new float[16];
@@ -149,8 +225,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     volatile boolean finished;
     ViewerRenderer(MainActivity a,Calibration c,HeadPose p,CameraPipe pipe,boolean grid,boolean wide,
                    boolean warp,int displayAngle,int rotationAdjust,float xdpi,float ydpi,float screenMm,float focalAdjust,
-                   Workspace workspace,HandTracker hands){
-        activity=a;profile=c;pose=p;this.pipe=pipe;this.workspace=workspace;this.hands=hands;this.grid=grid;this.wide=wide;this.warp=warp;
+                   Workspace workspace,HandTracker hands,boolean skeleton){
+        activity=a;profile=c;pose=p;this.pipe=pipe;this.workspace=workspace;this.hands=hands;this.skeleton=skeleton;this.grid=grid;this.wide=wide;this.warp=warp;
         this.displayAngle=displayAngle;this.rotationAdjust=rotationAdjust;this.xdpi=xdpi;this.ydpi=ydpi;this.screenMm=screenMm;this.focalAdjust=focalAdjust;
         quad=ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(new float[]{-1,-1,1,-1,-1,1,1,1}).position(0);
@@ -186,6 +262,13 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 webSource=new SurfaceTexture(webOes);
                 webSource.setOnFrameAvailableListener(t->webDirty.set(true));
                 Matrix.setIdentityM(webMatrix,0);
+                GLES20.glGenTextures(1,names,0);hudTex=names[0];
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,hudTex);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE);
+                hudBitmap=Bitmap.createBitmap(620,60,Bitmap.Config.ARGB_8888);
                 workspace.attach(webSource);
             }
             pipe.start(source,wide);
@@ -206,6 +289,14 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 if(next!=stamp){stamp=next;frames++;atFrame=null;}
             }catch(IllegalStateException ignored){}
         }
+        if(hands!=null&&info!=null){
+            hands.rotation=Math.floorMod(info.sensor+rotationAdjust-displayAngle,360);
+            long inputNow=SystemClock.elapsedRealtimeNanos();
+            if(!fallbackFailed&&hands.wantsTexture(inputNow))try{
+                if(fallback==null)fallback=new HandTexture();
+                fallback.copy(hands,info,texture,textureMatrix,stamp,inputNow,w,h);
+            }catch(RuntimeException e){fallbackFailed=true;hands.note="Preview texture input unavailable";}
+        }
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,texture);
@@ -215,10 +306,15 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             catch(IllegalStateException ignored){}
         }
         GLES20.glUniform1i(u("webFeed"),workspace==null?0:1);
+        GLES20.glUniform1i(u("hud"),2);
         if(workspace!=null){
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,webOes);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glUniformMatrix4fv(u("webMatrix"),1,false,webMatrix,0);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,hudTex);
+            updateHud(hands.note);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         }
         float sw=screenMm>0?screenMm/1000:w/xdpi*.0254f;
         float sh=screenMm>0?sw*h/w:h/ydpi*.0254f;
@@ -263,7 +359,22 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             }
             float[] hf=info==null?null:info.focal.clone();
             if(hf!=null){hf[0]*=focalAdjust;hf[1]*=focalAdjust;}
-            workspace.update(latest,displayAngle,hs,Calibration.transpose(handRotation),hf,fit,now);
+            float[] handToNow=Calibration.transpose(handRotation);
+            workspace.update(latest,displayAngle,hs,handToNow,hf,fit,now);
+            boolean valid=skeleton&&hs!=null&&hf!=null&&now-hs.arrived<420000000L;
+            GLES20.glUniform1f(u("handVisible"),valid?1:0);
+            if(valid){
+                float x0=10,y0=10,x1=-10,y1=-10;
+                for(int i=0;i<42;i+=2){
+                    float[] t=Workspace.apply(handToNow,(hs.joints[i]-hf[2])/hf[0],(hf[3]-hs.joints[i+1])/hf[1],-1);
+                    float z=Math.max(.10f,-t[2])*fit;
+                    float a=t[0]/z,b=t[1]/z;
+                    joints[i]=a;joints[i+1]=b;
+                    x0=Math.min(x0,a);y0=Math.min(y0,b);x1=Math.max(x1,a);y1=Math.max(y1,b);
+                }
+                GLES20.glUniform2fv(u("handPts[0]"),21,joints,0);
+                GLES20.glUniform4f(u("handBox"),x0-.025f,y0-.025f,x1+.025f,y1+.025f);
+            }
             GLES20.glUniformMatrix3fv(u("workMat"),1,false,workspace.paneMatrix,0);
             GLES20.glUniform1f(u("hasPanel"),workspace.panel?1:0);
             GLES20.glUniform1f(u("paneScale"),workspace.scale);
@@ -285,6 +396,18 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             draws=frames=warps=0;statStart=now;
         }
     }
+    void updateHud(String text){
+        if(hudBitmap==null||text.equals(hudLine))return;
+        hudLine=text;hudBitmap.eraseColor(0);
+        Canvas c=new Canvas(hudBitmap);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xffeef0f4);c.drawRoundRect(0,0,620,60,26,26,p);
+        p.setColor(text.startsWith("Hand tracked")?0xff34875e:0xffab7b35);c.drawCircle(30,30,7,p);
+        p.setColor(0xff1a2738);p.setTextSize(25);p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        if(text.length()>45)text=text.substring(0,44)+"…";
+        c.drawText(text,53,39,p);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D,0,hudBitmap,0);
+    }
     int u(String name){return uniforms.computeIfAbsent(name,n->GLES20.glGetUniformLocation(program,n));}
     static int compile(int type,String src){
         int id=GLES20.glCreateShader(type);GLES20.glShaderSource(id,src);GLES20.glCompileShader(id);
@@ -293,6 +416,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         return id;
     }
     void release(){
+        if(fallback!=null){fallback.release();fallback=null;}
+        if(hudBitmap!=null){hudBitmap.recycle();hudBitmap=null;}
         if(source!=null){source.release();source=null;}
         if(webSource!=null){webSource.release();webSource=null;}
     }

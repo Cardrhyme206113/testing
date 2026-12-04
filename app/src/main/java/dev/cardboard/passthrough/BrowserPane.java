@@ -30,7 +30,7 @@ final class BrowserPane {
             if(display==null||display.getDisplay()==null)throw new IllegalStateException("No virtual display");
             presentation=new Presentation(owner,display.getDisplay());
             presentation.getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
-            web=new WebView(presentation.getContext());web.setBackgroundColor(0xff111723);
+            web=new WebView(presentation.getContext());web.setBackgroundColor(0xfff0f2f5);
             WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
             s.setSupportZoom(false);s.setAllowFileAccess(false);s.setAllowContentAccess(false);
             CookieManager.getInstance().setAcceptCookie(true);
