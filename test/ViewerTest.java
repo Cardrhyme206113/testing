@@ -29,6 +29,12 @@ public final class ViewerTest {
         check(close(Calibration.interp(new float[]{1,0,0,0},new float[]{-1,0,0,0},.5f)[0],1),"quaternion sign continuity");
         float[] predicted=Calibration.predict(new float[]{1,0,0,0},0,4,0,.010);
         check(close(predicted[2],(float)Math.sin(.020)),"gyroscope prediction step");
+        float[] wide=Calibration.cameraCap(new float[]{.42f,.56f,.5f,.5f},1,0);
+        float[] portrait=Calibration.cameraCap(new float[]{.42f,.56f,.5f,.5f},1,90);
+        check(wide[0]>wide[1]&&close(wide[0],portrait[1])&&close(wide[1],portrait[0]),"quarter-turn swaps camera limits without squeezing aspect");
+        check(close(Calibration.cameraCap(new float[]{.42f,.56f,.5f,.5f},1,-90)[0],portrait[0]),"negative orientation correction");
+        check(close(Calibration.fitOpticalFov(new float[]{2,2},new float[]{40,40,40,40}),1),"wide sensor leaves calibrated scale alone");
+        check(close(Calibration.fitOpticalFov(new float[]{2,.5f},new float[]{45,45,45,45}),.5f),"fill crops both axes equally when height is limited");
         System.out.println("All viewer math tests passed.");
     }
 }

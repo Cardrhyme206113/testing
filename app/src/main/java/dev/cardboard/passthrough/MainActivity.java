@@ -72,6 +72,11 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff101722);scroll.setFillViewport(true);
         LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);
         menu.setPadding(dp(20),dp(12),dp(20),dp(22));scroll.addView(menu);
+        if(Build.VERSION.SDK_INT>=30)scroll.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            menu.setPadding(dp(20)+bars.left,dp(12)+bars.top,dp(20)+bars.right,dp(22)+bars.bottom);
+            return insets;
+        });
         menu.addView(text("Cardboard Passthrough",25,0xffebf4ff));
         menu.addView(text("Single-camera view in both eyes. Gyro corrects rotation, not head translation.",14,0xffb8cadd));
         info=text("",13,0xffa1d6ef);
@@ -89,17 +94,30 @@ public final class MainActivity extends Activity {
         warp.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("warp",on).apply());opts.addView(warp);
         TextView fovLabel=text("Angular window",14,0xffd8e5ef);fovLabel.setGravity(Gravity.CENTER_VERTICAL);opts.addView(fovLabel);
         Spinner menuFov=new Spinner(this,Spinner.MODE_DIALOG);
-        String[] fovs={"52° • more reserve","60° • balanced","70° • wide"};
+        String[] fovs={"Full Cardboard view","52° • more reserve","60° • balanced","70° • wide"};
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,fovs);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);menuFov.setAdapter(adapter);
-        menuFov.setSelection(Math.max(0,Math.min(2,prefs.getInt("fov",1))));opts.addView(menuFov);
+        menuFov.setSelection(Math.max(0,Math.min(3,prefs.getInt("fov-v2",0))));opts.addView(menuFov);
         menuFov.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> a,View v,int p,long id){prefs.edit().putInt("fov",p).apply();}
+            @Override public void onItemSelected(AdapterView<?> a,View v,int p,long id){prefs.edit().putInt("fov-v2",p).apply();}
             @Override public void onNothingSelected(AdapterView<?> a){}
         });
         menu.addView(opts);
-        menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. The window masks edges without zooming the camera. Tap the screen, volume down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xffb8cadd));
+        menu.addView(action("Camera orientation",this::rotationMenu));
+        menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. Full Cardboard view is the default. Volume Up rotates the camera by 90°. Tap the screen, Volume Down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xffb8cadd));
         setContentView(scroll);
+    }
+    void rotationMenu(){
+        int current=Math.floorMod(prefs.getInt("cameraRotate",0),360)/90;
+        String[] angles={"Auto (0° correction)","+90°","180°","−90°"};
+        new AlertDialog.Builder(this).setTitle("Camera orientation").setSingleChoiceItems(angles,current,(dialog,choice)->{
+            setRotation(choice*90);dialog.dismiss();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    void setRotation(int angle){
+        angle=Math.floorMod(angle,360);
+        prefs.edit().putInt("cameraRotate",angle).apply();
+        if(renderer!=null)renderer.rotationAdjust=angle;
     }
     void updateInfo(){if(info!=null)info.setText(profile.name+"\n"+previous);}
     void qrMenu(){
@@ -184,9 +202,9 @@ public final class MainActivity extends Activity {
                 pipe=new CameraPipe((CameraManager)getSystemService(CAMERA_SERVICE));
                 head=new HeadPose((SensorManager)getSystemService(SENSOR_SERVICE));head.start();
             }
-            int[] degrees={52,60,70};
+            int[] degrees={0,52,60,70};
             renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),
-              degrees[Math.max(0,Math.min(2,prefs.getInt("fov",1)))],display.getRotation()*90,
+              degrees[Math.max(0,Math.min(3,prefs.getInt("fov-v2",0)))],display.getRotation()*90,prefs.getInt("cameraRotate",0),
               Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1));
             view=new GLSurfaceView(this);view.setEGLContextClientVersion(2);
             view.setEGLConfigChooser(8,8,8,0,0,0);
@@ -226,6 +244,12 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){if(view!=null)exitViewer();else super.onBackPressed();}
     @Override public boolean onKeyDown(int key,KeyEvent e){
         if(key==KeyEvent.KEYCODE_VOLUME_DOWN&&view!=null){exitViewer();return true;}
+        if(key==KeyEvent.KEYCODE_VOLUME_UP&&view!=null&&!grid){
+            if(e.getRepeatCount()==0){
+                setRotation(prefs.getInt("cameraRotate",0)+90);
+                Toast.makeText(this,"Camera correction: "+prefs.getInt("cameraRotate",0)+"°",Toast.LENGTH_SHORT).show();
+            }return true;
+        }
         return super.onKeyDown(key,e);
     }
     @Override protected void onPause(){if(view!=null)exitViewer();super.onPause();}

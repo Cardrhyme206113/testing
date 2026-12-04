@@ -10,3 +10,5 @@ Experimental viewer for a phone mounted in a Cardboard-compatible viewer. No bro
 - Use seated. Tap, volume-down, or Back to exit and see latest camera/render rates and reprojection diagnostics.
 
 Google Cardboard format and conventions: https://github.com/googlevr/cardboard/blob/master/proto/cardboard_device.proto (Apache-2.0).
+
+V0.2: Full eye views by default, with a uniform crop, original optical boundaries, and no additional inner mask. Camera2 rotation/crop is requested off when supported, and Volume Up cycles a saved orientation correction. Narrower angular windows remain available for more rotation reserve.

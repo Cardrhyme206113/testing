@@ -116,6 +116,10 @@ final class CameraPipe {
             b.addTarget(surface);
             if(Build.VERSION.SDK_INT>=30&&logical.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)!=null)
                 b.set(CaptureRequest.CONTROL_ZOOM_RATIO,ratio);
+            // Keep the Camera2 stream in its native sensor orientation; orient it once in GLES.
+            if(Build.VERSION.SDK_INT>=31&&has(logical.get(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES),
+                    CaptureRequest.SCALER_ROTATE_AND_CROP_NONE))
+                b.set(CaptureRequest.SCALER_ROTATE_AND_CROP,CaptureRequest.SCALER_ROTATE_AND_CROP_NONE);
             Range<Integer>[] ranges=logical.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
             Range<Integer> fps=null;
             if(ranges!=null)for(Range<Integer> r:ranges)if(r.getUpper()==30&&(fps==null||r.getLower()>fps.getLower()))fps=r;
@@ -187,8 +191,10 @@ final class CameraPipe {
             focal=new float[]{fx/w,fx/h,.5f,.5f};
         }
         float[] d=raw?c.get(CameraCharacteristics.LENS_DISTORTION):null;
-        Integer angle=c.get(CameraCharacteristics.SENSOR_ORIENTATION);
-        if(angle==null)angle=logical.get(CameraCharacteristics.SENSOR_ORIENTATION);
+        // The SurfaceTexture is a logical camera output; use its orientation. The active physical
+        // camera is still authoritative for focal length and principal point.
+        Integer angle=logical.get(CameraCharacteristics.SENSOR_ORIENTATION);
+        if(angle==null)angle=c.get(CameraCharacteristics.SENSOR_ORIENTATION);
         return new Info(focal,d==null?new float[5]:Arrays.copyOf(d,5),angle==null?90:angle,
             size.getWidth(),size.getHeight(),realtime,wide,camera);
     }

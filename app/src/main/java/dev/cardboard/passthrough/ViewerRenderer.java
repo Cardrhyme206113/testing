@@ -26,6 +26,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         uniform float lensDistance;
         uniform vec2 eyeVerticalAndSpacing;
         uniform vec2 portal;
+        uniform float fitScale;
+        uniform float fill;
         uniform float mode;
         void main(){
             bool right=panel.x>=.5;
@@ -45,7 +47,11 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 vec3 v=vec3(.025,.036,.052)+line*vec3(.22,.29,.34)+max(cross,ring)*vec3(.46,.74,.94);
                 gl_FragColor=vec4(v*smoothstep(0.0,.035,vis),1.0);return;
             }
-            vis=min(vis,min(portal.x-abs(ray.x),portal.y-abs(ray.y)));
+            if(fill>.5){
+                // Fill the existing Cardboard field of view with a uniform camera crop.
+                // Optical ray shape and eye-mask bounds do not change.
+                ray*=fitScale;
+            }else vis=min(vis,min(portal.x-abs(ray.x),portal.y-abs(ray.y)));
             if(mode<.5||vis<=0.0){gl_FragColor=vec4(0,0,0,1);return;}
             vec3 q=rotation*vec3(ray,-1.0);
             if(q.z>-.05){gl_FragColor=vec4(0,0,0,1);return;}
@@ -67,6 +73,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     final CameraPipe pipe;
     final boolean grid,wide,warp;
     final int maxFov,displayAngle;
+    volatile int rotationAdjust;
     final float xdpi,ydpi,screenMm, focalAdjust;
     final AtomicBoolean pending=new AtomicBoolean();
     final float[] textureMatrix=new float[16];
@@ -81,9 +88,9 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
     volatile String diag="Waiting for camera or motion sensors";
     volatile boolean finished;
     ViewerRenderer(MainActivity a,Calibration c,HeadPose p,CameraPipe pipe,boolean grid,boolean wide,
-                   boolean warp,int maxFov,int displayAngle,float xdpi,float ydpi,float screenMm,float focalAdjust){
+                   boolean warp,int maxFov,int displayAngle,int rotationAdjust,float xdpi,float ydpi,float screenMm,float focalAdjust){
         activity=a;profile=c;pose=p;this.pipe=pipe;this.grid=grid;this.wide=wide;this.warp=warp;
-        this.maxFov=maxFov;this.displayAngle=displayAngle;this.xdpi=xdpi;this.ydpi=ydpi;this.screenMm=screenMm;this.focalAdjust=focalAdjust;
+        this.maxFov=maxFov;this.displayAngle=displayAngle;this.rotationAdjust=rotationAdjust;this.xdpi=xdpi;this.ydpi=ydpi;this.screenMm=screenMm;this.focalAdjust=focalAdjust;
         quad=ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(new float[]{-1,-1,1,-1,-1,1,1,1}).position(0);
     }
@@ -140,22 +147,26 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         float[] v=profile.fov,d=profile.coeff;
         GLES20.glUniform4f(u("viewerMax"),Calibration.radiansTan(v[0]),Calibration.radiansTan(v[1]),Calibration.radiansTan(v[2]),Calibration.radiansTan(v[3]));
         GLES20.glUniform4f(u("lensA"),d[0],d[1],d[2],d[3]);GLES20.glUniform2f(u("lensB"),d[4],d[5]);
+        GLES20.glUniform1f(u("fill"),maxFov==0?1:0);
         GLES20.glUniform2f(u("portal"),Calibration.radiansTan(maxFov*.5f),Calibration.radiansTan(maxFov*.36f));
         GLES20.glUniformMatrix4fv(u("textureMatrix"),1,false,textureMatrix,0);
         GLES20.glUniform1f(u("mode"),grid?2:info!=null&&stamp>0?1:0);
         if(info!=null){
             float[] f=info.focal,k=info.dist;
             GLES20.glUniform4f(u("cam"),f[0]*focalAdjust,f[1]*focalAdjust,f[2],f[3]);
+            float[] cap=Calibration.cameraCap(f,focalAdjust,info.sensor+rotationAdjust-displayAngle);
+            GLES20.glUniform1f(u("fitScale"),Calibration.fitOpticalFov(cap,v));
             GLES20.glUniform4f(u("camD"),k[0],k[1],k[2],k[3]);GLES20.glUniform1f(u("camD4"),k[4]);
         }
         // Sample the latest fused pose immediately before the draw call, not on the camera callback.
         long now=SystemClock.elapsedRealtimeNanos();
         boolean comparable=info!=null&&info.realtime&&stamp>0&&now-stamp>-15000000L&&now-stamp<250000000L;
-        float[] rotation=info==null?Calibration.ID:Calibration.rotZ(info.sensor-displayAngle);
+        int sensor=info==null?0:info.sensor+rotationAdjust;
+        float[] rotation=info==null?Calibration.ID:Calibration.rotZ(sensor-displayAngle);
         if(warp&&comparable){
             if(atFrame==null){float[] old=pose.at(pipe.frameMid(stamp));if(old!=null)atFrame=Calibration.matrix(old);}
             float[] q=pose.latest(now);
-            if(atFrame!=null&&q!=null){rotation=Calibration.viewToFrame(info.sensor,displayAngle,atFrame,Calibration.matrix(q));warps++;}
+            if(atFrame!=null&&q!=null){rotation=Calibration.viewToFrame(sensor,displayAngle,atFrame,Calibration.matrix(q));warps++;}
         }
         GLES20.glUniformMatrix3fv(u("rotation"),1,false,rotation,0);
         GLES20.glEnableVertexAttribArray(attribute);
@@ -166,7 +177,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             double secs=(now-statStart)/1e9;
             diag=String.format(Locale.US,"%s\n%.0f camera FPS • %.0f render FPS • %s%s",pipe.note,frames/secs,draws/secs,
                 !warp?"warp disabled":warps>0?String.format(Locale.US,"warp %.0f%%",100.0*warps/draws):"warp not synchronized",
-                comparable?String.format(Locale.US," • newest frame age %.0f ms",(now-stamp)/1e6):"");
+                comparable?String.format(Locale.US," • newest frame age %.0f ms",(now-stamp)/1e6):"")
+                +String.format(Locale.US,"\nCamera/display: %d°/%d° • override %+d°",info==null?0:info.sensor,displayAngle,rotationAdjust);
             draws=frames=warps=0;statStart=now;
         }
     }

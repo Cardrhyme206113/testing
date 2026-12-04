@@ -121,5 +121,14 @@ final class Calibration {
         return normalize(new float[]{q[0]*a-q[1]*b-q[2]*c-q[3]*d,q[0]*b+q[1]*a+q[2]*d-q[3]*c,
           q[0]*c-q[1]*d+q[2]*a+q[3]*b,q[0]*d+q[1]*c-q[2]*b+q[3]*a});
     }
+    static float[] cameraCap(float[] f,float focalAdjust,int relativeDegrees){
+        float x=Math.max(.08f,.92f*Math.min(f[2],1-f[2])/(f[0]*focalAdjust));
+        float y=Math.max(.08f,.92f*Math.min(f[3],1-f[3])/(f[1]*focalAdjust));
+        return Math.floorMod(relativeDegrees,180)==90?new float[]{y,x}:new float[]{x,y};
+    }
+    static float fitOpticalFov(float[] camera,float[] fov){
+        float x=radiansTan(Math.max(fov[0],fov[1])),y=radiansTan(Math.max(fov[2],fov[3]));
+        return Math.min(1,Math.min(camera[0]/x,camera[1]/y));
+    }
     static final float[] ID={1,0,0,0,1,0,0,0,1};
 }
