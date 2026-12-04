@@ -1,0 +1,67 @@
+name: Cardboard Xiaomi ARM64 APK
+on:
+  push:
+    branches: [cardboard-xiaomi]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: false
+      - name: Fetch pinned hand model
+        run: |
+          mkdir -p app/src/main/assets
+          curl --fail --location --retry 3 https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o app/src/main/assets/hand_landmarker.task
+      - run: gradle :app:assembleDebug --no-daemon
+      - name: Verify the exact APK before upload
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/debug/app-debug.apk CardboardWorkspace-Xiaomi-arm64.apk
+          a=CardboardWorkspace-Xiaomi-arm64.apk
+          buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$buildtools/apksigner" verify --verbose --print-certs "$a"
+          "$buildtools/zipalign" -c -P 16 4 "$a"
+          "$buildtools/aapt" dump badging "$a" > /tmp/arm64-badging.txt
+          grep -E '^package:|^native-code:|^sdkVersion:|^targetSdkVersion:' /tmp/arm64-badging.txt
+          grep -q "name='dev.cardboard.passthrough.xiaomi'" /tmp/arm64-badging.txt
+          grep -qx "native-code: 'arm64-v8a'" /tmp/arm64-badging.txt
+          python - <<'PY'
+          from zipfile import ZipFile, ZIP_DEFLATED
+          with ZipFile('CardboardWorkspace-Xiaomi-arm64.apk') as apk:
+              assert apk.testzip() is None
+              assert apk.getinfo('assets/hand_landmarker.task').file_size > 7_000_000
+              native = [x for x in apk.infolist() if x.filename.startswith('lib/') and x.filename.endswith('.so')]
+              assert native and all(x.filename.startswith('lib/arm64-v8a/') and x.compress_type == ZIP_DEFLATED for x in native)
+              assert any('mediapipe' in x.filename for x in native)
+              print('APK ZIP integrity, compressed ARM64 libraries and bundled model verified')
+          PY
+          sha256sum "$a" > "$a.sha256"
+          cat "$a.sha256"
+          stat -c '%s bytes' "$a"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cardboard-Workspace-Xiaomi
+          path: |
+            CardboardWorkspace-Xiaomi-arm64.apk
+            CardboardWorkspace-Xiaomi-arm64.apk.sha256
+      - name: Publish direct Xiaomi APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=cardboard-passthrough-v0.7-xiaomi
+          a=CardboardWorkspace-Xiaomi-arm64.apk
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$a" "$a.sha256" --clobber
+          else
+            gh release create "$tag" "$a" "$a.sha256" --target "$GITHUB_SHA" --title "Cardboard Workspace v0.7 for Xiaomi (ARM64)" --notes "Single ARM64 APK with a separate application ID and compressed native libraries."
+          fi
