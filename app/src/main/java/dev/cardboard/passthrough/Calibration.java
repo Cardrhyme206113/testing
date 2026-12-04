@@ -130,5 +130,6 @@ final class Calibration {
         float x=radiansTan(Math.max(fov[0],fov[1])),y=radiansTan(Math.max(fov[2],fov[3]));
         return Math.min(1,Math.min(camera[0]/x,camera[1]/y));
     }
+    static int defaultRotation(boolean xiaomi14TPro,boolean wide){return xiaomi14TPro&&wide?270:0;}
     static final float[] ID={1,0,0,0,1,0,0,0,1};
 }

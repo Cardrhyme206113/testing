@@ -107,16 +107,28 @@ public final class MainActivity extends Activity {
         menu.addView(text("Import your viewer’s Cardboard QR before judging alignment. Full Cardboard view is the default. Volume Up rotates the camera by 90°. Tap the screen, Volume Down, or Back to exit. Test seated; don’t walk using this experimental view.",14,0xffb8cadd));
         setContentView(scroll);
     }
+    String rotationKey(){return prefs.getBoolean("wide",true)?"rotation-v3-wide":"rotation-v3-main";}
+    int defaultRotation(){
+        boolean xiaomi14TPro="2407FPN8EG".equalsIgnoreCase(Build.MODEL)
+            ||"rothko".equalsIgnoreCase(Build.DEVICE)||"rothko_tr".equalsIgnoreCase(Build.DEVICE)
+            ||"Xiaomi 14T Pro".equalsIgnoreCase(Build.MODEL);
+        return Calibration.defaultRotation(xiaomi14TPro,prefs.getBoolean("wide",true));
+    }
+    int cameraRotation(){return prefs.getInt(rotationKey(),defaultRotation());}
     void rotationMenu(){
-        int current=Math.floorMod(prefs.getInt("cameraRotate",0),360)/90;
-        String[] angles={"Auto (0° correction)","+90°","180°","−90°"};
+        int current=prefs.contains(rotationKey())?cameraRotation()/90+1:0;
+        String[] angles={"Device default ("+defaultRotation()+"°)","0°","+90°","180°","−90°"};
         new AlertDialog.Builder(this).setTitle("Camera orientation").setSingleChoiceItems(angles,current,(dialog,choice)->{
-            setRotation(choice*90);dialog.dismiss();
+            if(choice==0){
+                prefs.edit().remove(rotationKey()).apply();
+                if(renderer!=null)renderer.rotationAdjust=cameraRotation();
+            }else setRotation((choice-1)*90);
+            dialog.dismiss();
         }).setNegativeButton("Cancel",null).show();
     }
     void setRotation(int angle){
         angle=Math.floorMod(angle,360);
-        prefs.edit().putInt("cameraRotate",angle).apply();
+        prefs.edit().putInt(rotationKey(),angle).apply();
         if(renderer!=null)renderer.rotationAdjust=angle;
     }
     void updateInfo(){if(info!=null)info.setText(profile.name+"\n"+previous);}
@@ -204,7 +216,7 @@ public final class MainActivity extends Activity {
             }
             int[] degrees={0,52,60,70};
             renderer=new ViewerRenderer(this,profile,head,pipe,grid,prefs.getBoolean("wide",true),prefs.getBoolean("warp",true),
-              degrees[Math.max(0,Math.min(3,prefs.getInt("fov-v2",0)))],display.getRotation()*90,prefs.getInt("cameraRotate",0),
+              degrees[Math.max(0,Math.min(3,prefs.getInt("fov-v2",0)))],display.getRotation()*90,cameraRotation(),
               Math.max(1,m.xdpi),Math.max(1,m.ydpi),prefs.getFloat("screen",0),prefs.getFloat("focal",1));
             view=new GLSurfaceView(this);view.setEGLContextClientVersion(2);
             view.setEGLConfigChooser(8,8,8,0,0,0);
@@ -246,8 +258,8 @@ public final class MainActivity extends Activity {
         if(key==KeyEvent.KEYCODE_VOLUME_DOWN&&view!=null){exitViewer();return true;}
         if(key==KeyEvent.KEYCODE_VOLUME_UP&&view!=null&&!grid){
             if(e.getRepeatCount()==0){
-                setRotation(prefs.getInt("cameraRotate",0)+90);
-                Toast.makeText(this,"Camera correction: "+prefs.getInt("cameraRotate",0)+"°",Toast.LENGTH_SHORT).show();
+                setRotation(cameraRotation()+90);
+                Toast.makeText(this,"Camera correction: "+cameraRotation()+"°",Toast.LENGTH_SHORT).show();
             }return true;
         }
         return super.onKeyDown(key,e);

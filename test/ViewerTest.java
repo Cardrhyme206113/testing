@@ -35,6 +35,11 @@ public final class ViewerTest {
         check(close(Calibration.cameraCap(new float[]{.42f,.56f,.5f,.5f},1,-90)[0],portrait[0]),"negative orientation correction");
         check(close(Calibration.fitOpticalFov(new float[]{2,2},new float[]{40,40,40,40}),1),"wide sensor leaves calibrated scale alone");
         check(close(Calibration.fitOpticalFov(new float[]{2,.5f},new float[]{45,45,45,45}),.5f),"fill crops both axes equally when height is limited");
+        int correction=Calibration.defaultRotation(true,true);
+        float[] ccw=Calibration.rotZ(correction);
+        // The shader inverse samples the input's right ray for the output's up ray.
+        check(close(ccw[3],1)&&close(ccw[4],0),"Xiaomi ultrawide correction moves image right to image top");
+        check(Calibration.defaultRotation(true,false)==0&&Calibration.defaultRotation(false,true)==0,"main and other devices still use metadata");
         System.out.println("All viewer math tests passed.");
     }
 }
