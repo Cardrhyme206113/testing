@@ -97,7 +97,7 @@ public final class HandSmoke extends Instrumentation {
             ok(p.tipX>=0&&p.tipX<=1&&p.tipY>=0&&p.tipY<=1&&p.ratio>.48f,"Open pointing hand provides image coordinates and does not start a pinch");
             HandTracker.Sample q=run(worker,thumb,0);
             ok(q!=null&&q.joints.length==42,"Second hand photo yields 21 landmarks");
-            Matrix m=new Matrix();m.postRotate(-90);
+            android.graphics.Matrix m=new android.graphics.Matrix();m.postRotate(-90);
             Bitmap rotated=Bitmap.createBitmap(pointing,0,0,pointing.getWidth(),pointing.getHeight(),m,false);
             HandTracker.Sample r=run(worker,rotated,90);
             ok(r!=null,"Sideways image detects after the app rotates it upright");
