@@ -22,3 +22,5 @@ V0.6 removes no v0.5 capture features. An optional workspace layers a stereo pan
 V0.7 shows hand landmarks, live tracker diagnostics and a light-gray workspace. Hand model inputs are rotated upright and mapped back to the calibrated image. If the second camera stream is unavailable or invalid, a throttled low-resolution readback from the visible camera texture supplies inference; this can also be chosen explicitly. Plain passthrough does not run inference or texture readback.
 
 Xiaomi V0.8: Latch the browser on its own GLES texture unit, place the browser at 1 m and dock at 0.65 m, add a follow dead zone, and prefer matching camera preview pixels for an estimated hand-relative ray. Relative accuracy and near-corner visibility still depend on monocular landmarks.
+
+Xiaomi V0.9: Contact-only fingertip UI at nominal 40 cm (dock 39 cm), real MotionEvent browser tap/slide, and title/corner manipulation. In workspace, Volume Up calibrates the fingertip distance using seven observations. Monocular contact is an estimate, not sensor-measured depth.

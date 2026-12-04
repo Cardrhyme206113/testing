@@ -30,7 +30,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         uniform float lensDistance;
         uniform vec2 eyeVerticalAndSpacing;
         uniform float fitScale;
-        uniform float mode,workMode,showCursor,hasPanel,hasWebFrame,paneScale;
+        uniform float mode,workMode,showCursor,hasPanel,hasWebFrame,paneScale,touchDock;
         uniform mat3 workMat;
         uniform vec4 cursor;
         uniform samplerExternalOES webFeed;
@@ -141,12 +141,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
         }
         vec3 cursorColor(vec3 rgb,vec2 p){
             if(showCursor>.5){
-                vec2 ab=cursor.xy-cursor.zw;
-                float r=clamp(dot(p-cursor.zw,ab)/max(.00001,dot(ab,ab)),0.0,1.0);
-                float trail=1.0-smoothstep(.0012,.0035,length(p-(cursor.zw+ab*r)));
-                float blob=1.0-smoothstep(.019,.025,length(p-cursor.xy));
-                rgb=mix(rgb,vec3(.67,.70,.75),trail*.43);
-                rgb=mix(rgb,vec3(.60,.62,.65),blob*.50);
+                float contact=1.0-smoothstep(.011,.019,length(p-cursor.xy));
+                rgb=mix(rgb,vec3(.18,.48,.96),contact*.65);
             }
             return rgb;
         }
@@ -190,12 +186,11 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
                 vec3 wd=workMat*vec3(ray,-1.0);
                 vec3 origin=workMat*vec3((right?.5:-.5)*eyeVerticalAndSpacing.y,0.0,0.0);
                 if(wd.z<-.1){
-                    vec2 panePoint=origin.xy+wd.xy*((-1.0-origin.z)/wd.z);
-                    vec2 dockPoint=(origin.xy+wd.xy*((-.65-origin.z)/wd.z))/.65;
+                    vec2 panePoint=(origin.xy+wd.xy*((-.40-origin.z)/wd.z))/.40;
+                    vec2 dockPoint=(origin.xy+wd.xy*((-.39-origin.z)/wd.z))/.39;
                     rgb=workspaceColor(rgb,panePoint);
                     rgb=dockColor(rgb,dockPoint);
-                    bool onDock=abs(cursor.x)<.30&&cursor.y<-.31&&cursor.y>-.44;
-                    rgb=cursorColor(rgb,onDock?dockPoint:panePoint);
+                    rgb=cursorColor(rgb,touchDock>.5?dockPoint:panePoint);
                 }
                 rgb=handOverlay(rgb,ray);
             }
@@ -334,7 +329,7 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             GLES20.glUniformMatrix4fv(u("webMatrix"),1,false,webMatrix,0);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,hudTex);
-            updateHud(hands.note);
+            updateHud(workspace.calibrationStatus.isEmpty()?hands.note:workspace.calibrationStatus);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         }
         float sw=screenMm>0?screenMm/1000:w/xdpi*.0254f;
@@ -401,7 +396,8 @@ final class ViewerRenderer implements GLSurfaceView.Renderer {
             GLES20.glUniform1f(u("paneScale"),workspace.scale);
             GLES20.glUniform1f(u("hasWebFrame"),webReady?1:0);
             GLES20.glUniform1f(u("showCursor"),workspace.shown?1:0);
-            GLES20.glUniform4f(u("cursor"),workspace.pointX,workspace.pointY,workspace.rayStartX,workspace.rayStartY);
+            GLES20.glUniform1f(u("touchDock"),workspace.contactOnDock?1:0);
+            GLES20.glUniform4f(u("cursor"),workspace.pointX,workspace.pointY,0,0);
         }
         GLES20.glEnableVertexAttribArray(attribute);
         GLES20.glVertexAttribPointer(attribute,2,GLES20.GL_FLOAT,false,0,quad);

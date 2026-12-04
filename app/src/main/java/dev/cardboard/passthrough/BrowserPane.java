@@ -18,6 +18,7 @@ final class BrowserPane {
     Presentation presentation;
     Surface surface;
     WebView web;
+    long touchDown;
     BrowserPane(MainActivity a,SurfaceTexture t){owner=a;output=t;}
     boolean start(){
         if(web!=null)return true;
@@ -64,12 +65,16 @@ final class BrowserPane {
     }
     void back(){if(web!=null&&web.canGoBack())web.goBack();}
     void scroll(int sign){if(web!=null)web.scrollBy(0,sign*H/2);}
-    void tap(float x,float y){
-        if(web==null)return;
-        long t=SystemClock.uptimeMillis();float px=x*(web.getWidth()-1),py=y*(web.getHeight()-1);
-        MotionEvent down=MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,px,py,0);
-        MotionEvent up=MotionEvent.obtain(t,t+8,MotionEvent.ACTION_UP,px,py,0);
-        try{web.dispatchTouchEvent(down);web.dispatchTouchEvent(up);}finally{down.recycle();up.recycle();}
+    void touch(int action,float x,float y){
+        if(web==null||web.getWidth()<2||web.getHeight()<2)return;
+        long now=SystemClock.uptimeMillis();
+        if(action==MotionEvent.ACTION_DOWN)touchDown=now;
+        if(touchDown==0)return;
+        float px=x*(web.getWidth()-1),py=y*(web.getHeight()-1);
+        MotionEvent event=MotionEvent.obtain(touchDown,now,action,px,py,0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try{web.dispatchTouchEvent(event);}finally{event.recycle();}
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)touchDown=0;
     }
     void close(){
         if(web!=null){save(web.getUrl());web.stopLoading();}

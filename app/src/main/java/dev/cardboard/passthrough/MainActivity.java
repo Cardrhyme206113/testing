@@ -89,14 +89,14 @@ public final class MainActivity extends Activity {
         buttons.addView(action("Import viewer QR",this::qrMenu));
         buttons.addView(action("Optics setup",this::optics));
         menu.addView(buttons);
-        menu.addView(action("Start hand workspace",()->askViewer(true)));
+        menu.addView(action("Start touch workspace",()->askViewer(true)));
         LinearLayout handOptions=new LinearLayout(this);
         CheckBox showBones=new CheckBox(this);showBones.setText("Show detected hand");showBones.setChecked(prefs.getBoolean("skeleton",true));
         showBones.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("skeleton",on).apply());handOptions.addView(showBones);
         CheckBox textureHand=new CheckBox(this);textureHand.setText("Track from camera preview");textureHand.setChecked(prefs.getBoolean("forceTexture",true));
         textureHand.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("forceTexture",on).apply());handOptions.addView(textureHand);
         menu.addView(handOptions);
-        menu.addView(text("Workspace: hold up an open palm to start. A blue outline shows what the model sees. Point with your index finger and pinch to click. Pinch the top handle to move it, or the lower-right corner to resize. Dock: back, browser, address, scroll up/down.",13,0xff38495d));
+        menu.addView(text("Touch workspace: reach to the panel, tap with your index finger, and pull back to release. Slide a finger to scroll, or drag the title bar to move the pane. Volume Up calibrates a fingertip held 40 cm away.",13,0xff38495d));
         LinearLayout opts=new LinearLayout(this);
         CheckBox wide=new CheckBox(this);wide.setText("Ultrawide");wide.setChecked(prefs.getBoolean("wide",true));
         wide.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("wide",on).apply());opts.addView(wide);
@@ -263,6 +263,10 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){if(view!=null)exitViewer();else super.onBackPressed();}
     @Override public boolean onKeyDown(int key,KeyEvent e){
         if(key==KeyEvent.KEYCODE_VOLUME_DOWN&&view!=null){exitViewer();return true;}
+        if(key==KeyEvent.KEYCODE_VOLUME_UP&&workspace!=null){
+            if(e.getRepeatCount()==0)workspace.requestCalibration();
+            return true;
+        }
         if(key==KeyEvent.KEYCODE_VOLUME_UP&&view!=null&&!grid){
             if(e.getRepeatCount()==0){
                 setRotation(cameraRotation()+90);

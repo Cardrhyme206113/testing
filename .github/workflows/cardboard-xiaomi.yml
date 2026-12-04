@@ -21,9 +21,10 @@ jobs:
       - name: Check hand-ray and head-follow logic
         run: |
           mkdir -p /tmp/cardboard
-          javac -d /tmp/cardboard app/src/main/java/dev/cardboard/passthrough/{Calibration,HandRay,PointerLogic}.java test/{HandRayTest,PointerTest}.java
+          javac -d /tmp/cardboard app/src/main/java/dev/cardboard/passthrough/{Calibration,HandRay,PointerLogic,DirectTouch}.java test/{HandRayTest,PointerTest,DirectTouchTest}.java
           java -cp /tmp/cardboard dev.cardboard.passthrough.HandRayTest
           java -cp /tmp/cardboard dev.cardboard.passthrough.PointerTest
+          java -cp /tmp/cardboard dev.cardboard.passthrough.DirectTouchTest
       - name: Fetch pinned hand model
         run: |
           mkdir -p app/src/main/assets
@@ -32,18 +33,18 @@ jobs:
       - name: Verify the exact APK before upload
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk CardboardWorkspace-v0.8-Xiaomi-arm64.apk
-          a=CardboardWorkspace-v0.8-Xiaomi-arm64.apk
+          cp app/build/outputs/apk/debug/app-debug.apk CardboardTouch-v0.9-Xiaomi-arm64.apk
+          a=CardboardTouch-v0.9-Xiaomi-arm64.apk
           buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$buildtools/apksigner" verify --verbose --print-certs "$a"
           "$buildtools/zipalign" -c -P 16 4 "$a"
           "$buildtools/aapt" dump badging "$a" > /tmp/arm64-badging.txt
           grep -E '^package:|^native-code:|^sdkVersion:|^targetSdkVersion:' /tmp/arm64-badging.txt
-          grep -q "name='dev.cardboard.passthrough.xiaomi.v08'" /tmp/arm64-badging.txt
+          grep -q "name='dev.cardboard.passthrough.xiaomi.v09'" /tmp/arm64-badging.txt
           grep -qx "native-code: 'arm64-v8a'" /tmp/arm64-badging.txt
           python - <<'PY'
           from zipfile import ZipFile, ZIP_DEFLATED
-          with ZipFile('CardboardWorkspace-v0.8-Xiaomi-arm64.apk') as apk:
+          with ZipFile('CardboardTouch-v0.9-Xiaomi-arm64.apk') as apk:
               assert apk.testzip() is None
               assert apk.getinfo('assets/hand_landmarker.task').file_size > 7_000_000
               native = [x for x in apk.infolist() if x.filename.startswith('lib/') and x.filename.endswith('.so')]
@@ -58,16 +59,16 @@ jobs:
         with:
           name: Cardboard-Workspace-Xiaomi
           path: |
-            CardboardWorkspace-v0.8-Xiaomi-arm64.apk
-            CardboardWorkspace-v0.8-Xiaomi-arm64.apk.sha256
+            CardboardTouch-v0.9-Xiaomi-arm64.apk
+            CardboardTouch-v0.9-Xiaomi-arm64.apk.sha256
       - name: Publish direct Xiaomi APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=cardboard-passthrough-v0.8-xiaomi
-          a=CardboardWorkspace-v0.8-Xiaomi-arm64.apk
+          tag=cardboard-passthrough-v0.9-xiaomi
+          a=CardboardTouch-v0.9-Xiaomi-arm64.apk
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$a" "$a.sha256" --clobber
           else
-            gh release create "$tag" "$a" "$a.sha256" --target "$GITHUB_SHA" --title "Cardboard Workspace v0.8 for Xiaomi (ARM64)" --notes "Single ARM64 APK with a separate application ID and compressed native libraries."
+            gh release create "$tag" "$a" "$a.sha256" --target "$GITHUB_SHA" --title "Cardboard Touch v0.9 for Xiaomi (ARM64)" --notes "Single ARM64 APK with a separate application ID and compressed native libraries."
           fi
