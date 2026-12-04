@@ -3,7 +3,8 @@ public final class PointerTest {
     static void yes(boolean ok,String s){if(!ok)throw new AssertionError(s);System.out.println("PASS "+s);}
     public static void main(String[] args){
         PointerLogic p=new PointerLogic();
-        p.update(.2f,.3f,.8f);
+        yes(p.update(.2f,.3f,.18f)==0&&p.update(.2f,.3f,.18f)==0,"a hand that enters already pinched cannot click");
+        p.update(.2f,.3f,.8f);p.update(.2f,.3f,.8f);
         yes(p.update(.3f,.4f,.4f)==0&&p.x==.2f,"early pinch locks the hover point");
         yes(p.update(.5f,.6f,.24f)==0,"one closed frame does not click");
         yes(p.update(.7f,.8f,.20f)==1&&p.x==.2f&&p.y==.3f,"confirmed click stays on the old target");

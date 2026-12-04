@@ -2,13 +2,17 @@ package dev.cardboard.passthrough;
 /** Frame-driven smoothing and an early pinch latch. One click until the hand reopens. */
 final class PointerLogic {
     float x,y,lockX,lockY;
-    int state,closed;
-    boolean initialized;
+    int state,closed,openFrames;
+    boolean initialized,armed;
     static final float BEGIN=.48f,CLICK=.28f,RELEASE=.64f;
-    void reset(){state=closed=0;initialized=false;}
+    void reset(){state=closed=openFrames=0;initialized=false;armed=false;}
     // 1: down, 2: release. Coordinates of a down are taken from before the fingers closed.
     int update(float nextX,float nextY,float ratio){
         if(!initialized){x=nextX;y=nextY;initialized=true;}
+        if(!armed){
+            if(ratio>RELEASE){if(++openFrames>=2)armed=true;}else openFrames=0;
+            x=nextX;y=nextY;return 0;
+        }
         if(state==2){
             if(ratio>RELEASE){state=0;closed=0;return 2;}
             return 0;
