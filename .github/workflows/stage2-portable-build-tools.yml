@@ -1,0 +1,62 @@
+name: Stage2 portable build prerequisites
+on:
+  push:
+    branches: [stage2-portable-build-tools-20261217]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emscripten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and verify official SDK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP"
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git
+          cd emsdk
+          ./emsdk install latest
+          ./emsdk activate latest
+          source ./emsdk_env.sh
+          emcc --version
+          printf 'int main(){return 0;}\n' > "$RUNNER_TEMP/smoke.c"
+          emcc "$RUNNER_TEMP/smoke.c" -o "$RUNNER_TEMP/smoke.js"
+          node "$RUNNER_TEMP/smoke.js"
+          cd "$RUNNER_TEMP"
+          tar --exclude=emsdk/.git -I 'zstd -3 -T0' -cf emsdk.tar.zst emsdk
+          sha256sum emsdk.tar.zst > emsdk.tar.zst.sha256
+          mkdir -p "$RUNNER_TEMP/sdk-parts"
+          split -b 70M -d -a 3 emsdk.tar.zst "$RUNNER_TEMP/sdk-parts/sdk-"
+          cp emsdk.tar.zst.sha256 "$RUNNER_TEMP/sdk-parts/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emsdk-portable
+          path: ${{ runner.temp }}/sdk-parts/
+          compression-level: 0
+          retention-days: 3
+  browser-and-cmake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch browser and portable build utilities
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p browser tools
+          python3 -m pip install --target "$RUNNER_TEMP/tools" cmake ninja
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browser" npx --yes playwright install chromium --no-shell
+          find browser -path '*/chrome-linux*/chrome' -type f -print -exec {} --version \;
+          tar -I 'zstd -3 -T0' -cf browser-tools.tar.zst browser tools
+          sha256sum browser-tools.tar.zst > browser-tools.tar.zst.sha256
+          mkdir -p "$RUNNER_TEMP/browser-parts"
+          split -b 70M -d -a 3 browser-tools.tar.zst "$RUNNER_TEMP/browser-parts/browser-"
+          cp browser-tools.tar.zst.sha256 "$RUNNER_TEMP/browser-parts/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-build-tools
+          path: ${{ runner.temp }}/browser-parts/
+          compression-level: 0
+          retention-days: 3
