@@ -58,6 +58,60 @@ jobs:
           new='batch.text(atlas, line, x, (if state.first && h > w && h >= 236.0 { 238.0 } else { 190.0 }) + i as f32 * 10.0, gray, true);'
           assert s.count(old)==1
           p.write_text(s.replace(old,new))
+          web=Path('upstream/crates/horizon-os/src/web.rs')
+          s=web.read_text()
+          anchor='let choice;'
+          sampler = '''// Native menu touch hit-testing must use the visible canvas rectangle, not
+          // device-pixel-scaled Winit coordinates (which can diverge from render size).
+          const menuTouchSamples=new Map();let latestMenuTouch=null;
+          for(const kind of ['pointerdown','pointermove','pointerup','pointercancel']){
+              window.addEventListener(kind,e=>{
+                  const canvas=document.querySelector('canvas');
+                  if(e.pointerType!=='touch'||!canvas||e.target!==canvas)return;
+                  const rect=canvas.getBoundingClientRect();
+                  if(!(rect.width>0&&rect.height>0))return;
+                  const sample={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height,at:performance.now()};
+                  menuTouchSamples.set(e.pointerId,sample);latestMenuTouch=sample;
+                  if(menuTouchSamples.size>32)menuTouchSamples.delete(menuTouchSamples.keys().next().value);
+              },true);
+          }
+          export function horizon_menu_touch_ratio(id){
+              const sample=menuTouchSamples.get(id)||latestMenuTouch;
+              if(!sample||performance.now()-sample.at>150)return '';
+              if(!Number.isFinite(sample.x)||!Number.isFinite(sample.y))return '';
+              return sample.x+','+sample.y;
+          }
+          '''
+          assert s.count(anchor)==1
+          s=s.replace(anchor,sampler+anchor,1)
+          anchor='    fn horizon_mobile_enabled() -> bool;'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'    fn horizon_menu_touch_ratio(id: u32) -> String;\n'+anchor,1)
+          anchor='pub fn mobile_enabled()->bool { horizon_mobile_enabled() }'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'pub fn menu_touch_ratio(id:u32)->String { horizon_menu_touch_ratio(id) }\n'+anchor,1)
+          web.write_text(s)
+          game=Path('upstream/crates/horizon-client/src/game.rs')
+          s=game.read_text()
+          anchor='                    let position=t.location;'
+          assert s.count(anchor)==1
+          replacement='''                    let mut position=t.location;
+                              if menu {
+                                  // Convert the same trusted canvas event to renderer pixels exactly.
+                                  let sample=horizon_os::web::menu_touch_ratio(id as u32);
+                                  if let Some((x,y))=sample.split_once(',') {
+                                      if let (Ok(x),Ok(y))=(x.parse::<f64>(),y.parse::<f64>()) {
+                                          if x.is_finite()&&y.is_finite() {
+                                              if let Some(r)=&self.renderer {
+                                                  position.x=x*f64::from(r.config.width);
+                                                  position.y=y*f64::from(r.config.height);
+                                              }
+                                          }
+                                      }
+                                  }
+                              }'''
+          s=s.replace(anchor,replacement,1)
+          game.write_text(s)
           PY
       - name: Install pinned Rust and bindgen
         run: |
