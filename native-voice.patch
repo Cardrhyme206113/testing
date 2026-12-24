@@ -1,0 +1,542 @@
+diff --git a/crates/horizon-os/src/web.rs b/crates/horizon-os/src/web.rs
+--- a/crates/horizon-os/src/web.rs
++++ b/crates/horizon-os/src/web.rs
+@@ -5,6 +5,15 @@
+ use wasm_bindgen::prelude::*;
+ 
+ #[wasm_bindgen(inline_js = r#"
++export function horizon_voice_ready() {
++    try { globalThis.horizonVoiceNativeReady?.(); } catch(e) { console.warn("Voice native setup failed",e); }
++}
++export function horizon_voice_state() {
++    try { return String(globalThis.horizonVoiceNativeState?.() || '{}'); } catch(e) { return '{}'; }
++}
++export function horizon_voice_action(action) {
++    try { globalThis.horizonVoiceNativeAction?.(action); } catch(e) { console.warn("Voice action failed",e); }
++}
+ export function horizon_download(name, bytes) {
+     const a = document.createElement("a");
+     a.href = URL.createObjectURL(new Blob([bytes.slice()]));
+@@ -209,6 +218,9 @@
+ }
+ "#)]
+ extern "C" {
++    fn horizon_voice_ready();
++    fn horizon_voice_state() -> String;
++    fn horizon_voice_action(action: &str);
+     fn horizon_download(name: &str, bytes: &[u8]);
+     fn horizon_clipboard_image(png: &[u8]) -> bool;
+     fn horizon_open_url(url: &str);
+@@ -327,6 +339,10 @@
+ }
+ 
+ /// Hands `bytes` to the browser as a download called `name`.
++pub fn voice_ready() { horizon_voice_ready(); }
++pub fn voice_state() -> String { horizon_voice_state() }
++pub fn voice_action(action: &str) { horizon_voice_action(action); }
++
+ pub fn download(name: &str, bytes: &[u8]) {
+     horizon_download(name, bytes);
+ }
+diff --git a/crates/horizon-client/src/title.rs b/crates/horizon-client/src/title.rs
+--- a/crates/horizon-client/src/title.rs
++++ b/crates/horizon-client/src/title.rs
+@@ -33,6 +33,7 @@
+ mod onboarding;
+ pub mod preset_editors;
+ mod profile_screen;
++pub mod voice_ui;
+ mod splash;
+ #[cfg(test)]
+ mod tests;
+@@ -1027,7 +1028,7 @@
+         };
+         // Eaglercraft's first screen: the player's name and skin.
+         #[cfg(target_arch = "wasm32")]
+-        title.start_profile();
++        { voice_ui::ready(); title.start_profile(); }
+         title
+     }
+     /// Retain additional repository sources across world-creation screens.
+@@ -2623,7 +2624,7 @@
+     }
+     fn click_action(&mut self, x: f32, y: f32, (w, h): (f32, f32), hit: Option<u8>) -> Action {
+         if matches!(self.mode, Mode::Profile(_)) {
+-            profile_screen::click(self, hit, (x, y), w);
++            profile_screen::click(self, hit, (x, y), w, h);
+             return Action::None;
+         }
+         if matches!(self.mode, Mode::CreatePreset { .. }) {
+@@ -3286,7 +3287,7 @@
+         if self.rules.get_mut().is_some() {
+             return (Action::None, false);
+         }
+-        if matches!(self.mode, Mode::Profile(_)) && self.focused_button.is_none() {
++        if matches!(self.mode, Mode::Profile(_)) && self.focused_button.is_none() && !self.voice_open() {
+             self.finish_profile();
+             return (Action::None, true);
+         }
+@@ -3416,7 +3417,7 @@
+             return;
+         }
+         if let Mode::Profile(state) = &mut self.mode {
+-            state.focused = !state.focused;
++            state.focused = state.voice_menu.is_none() && !state.focused;
+         }
+         if matches!(self.mode, Mode::Multiplayer(_)) {
+             let (w, h) = size;
+@@ -3955,6 +3956,7 @@
+         }
+     }
+     pub fn escape(&mut self) {
++        if self.voice_open() { self.toggle_voice(); return; }
+         // GenericMessageScreen.shouldCloseOnEsc is false: the preparing
+         // read takes no input, the player's options survive it.
+         if self.preparing {
+diff --git a/crates/horizon-client/src/title/profile_screen.rs b/crates/horizon-client/src/title/profile_screen.rs
+--- a/crates/horizon-client/src/title/profile_screen.rs
++++ b/crates/horizon-client/src/title/profile_screen.rs
+@@ -20,11 +20,13 @@
+ const CAPE: u8 = 85;
+ const DONE: u8 = 86;
+ const CANCEL: u8 = 87;
++const VOICE: u8 = 88;
+ 
+ #[derive(Clone, Debug)]
+ pub struct State {
+     pub profile: Profile,
+     pub focused: bool,
++    pub(super) voice_menu: Option<super::voice_ui::Menu>,
+     /// An imported skin is there to pick.
+     custom: bool,
+     /// The first profile: no Cancel.
+@@ -47,6 +49,7 @@
+         Self {
+             profile,
+             focused: first,
++            voice_menu: None,
+             custom,
+             first,
+             message: None,
+@@ -116,6 +119,9 @@
+         trailing: None,
+         action: None,
+     };
++    if let Some(menu)=&state.voice_menu {
++        return menu.rows(w,h).into_iter().map(|r|b(r.rect[0],r.rect[1],r.rect[2],&r.label,r.enabled,r.id)).collect();
++    }
+     let arms = text(if state.profile.slim {
+         "Arms: Slim"
+     } else {
+@@ -138,10 +144,18 @@
+     ];
+     if state.first {
+         let done = if Title::fixed_web_server().is_some() { text("Launch") } else { crate::lang::get_or("gui.done", "Done") };
+-        buttons.push(b(cx - 100.0, h - 28.0, 200.0, &done, valid, DONE));
++        if super::voice_ui::available() {
++            buttons.push(b(cx - 100.0,h - 28.0,98.0,"Voice Chat...",true,VOICE));
++            buttons.push(b(cx + 2.0,h - 28.0,98.0,&done,valid,DONE));
++        } else {
++            buttons.push(b(cx - 100.0,h - 28.0,200.0,&done,valid,DONE));
++        }
+     } else {
+         let done = crate::lang::get_or("gui.done", "Done");
+         let cancel = crate::lang::get_or("gui.cancel", "Cancel");
++        if super::voice_ui::available() {
++            buttons.push(b(cx-154.0,h-52.0,308.0,"Voice Chat...",true,VOICE));
++        }
+         buttons.push(b(cx - 154.0, h - 28.0, 150.0, &done, valid, DONE));
+         buttons.push(b(cx + 4.0, h - 28.0, 150.0, &cancel, true, CANCEL));
+     }
+@@ -182,6 +196,10 @@
+     batch: &mut HudBatch,
+     cursor: (f32, f32),
+ ) {
++    if let Some(menu)=&state.voice_menu {
++        menu.draw_content(batch,atlas,false);
++        return;
++    }
+     let (w, h) = (batch.width.ceil(), batch.height.ceil());
+     crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+     centered(atlas, batch, &text(if Title::fixed_web_server().is_some() { "Choose Profile" } else { "Edit Profile" }), 15.0, u32::MAX);
+@@ -248,10 +266,20 @@
+ }
+ 
+ /// What a press on the screen's buttons or name box does.
+-pub(super) fn click(title: &mut Title, hit: Option<u8>, (x, y): (f32, f32), w: f32) {
++pub(super) fn click(title: &mut Title, hit: Option<u8>, (x, y): (f32, f32), w: f32,h:f32) {
+     let Mode::Profile(state) = &mut title.mode else {
+         return;
+     };
++    if let Some(menu)=&mut state.voice_menu {
++        if hit.is_some_and(|id|menu.press(id,w,h)){ state.voice_menu=None; title.focused_button=None; }
++        return;
++    }
++    if hit==Some(VOICE) {
++        state.voice_menu=Some(super::voice_ui::Menu::default());
++        state.focused=false;
++        title.focused_button=None;
++        return;
++    }
+     let n = state.choices();
+     match hit {
+         Some(PREVIOUS) => state.set_choice((state.choice() + n - 1) % n),
+@@ -297,6 +325,17 @@
+ }
+ 
+ impl Title {
++    pub fn voice_open(&self)->bool { matches!(&self.mode,Mode::Profile(s) if s.voice_menu.is_some()) }
++    /// F8 and the profile button both use the same rendered native widget page.
++    pub fn toggle_voice(&mut self)->bool {
++        if !super::voice_ui::available(){return false;}
++        if let Mode::Profile(s)=&mut self.mode {
++            if s.voice_menu.is_some(){ s.voice_menu=None; } else { s.voice_menu=Some(super::voice_ui::Menu::default()); }
++            s.focused=false;
++            self.focused_button=None;
++            true
++        } else { false }
++    }
+     /// A browser launched by the fixed-host SMP page must stay in the profile/join flow.
+     pub fn fixed_web_server() -> Option<String> {
+         #[cfg(target_arch = "wasm32")]
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1954,6 +1954,10 @@
+     /// PauseScreen.showPauseMenu (false after F3+Escape).
+     pause_menu: bool,
+     pause_focus: Option<u8>,
++    #[cfg(target_arch="wasm32")]
++    voice_menu: Option<horizon_client::title::voice_ui::Menu>,
++    #[cfg(target_arch="wasm32")]
++    voice_return_to_game: bool,
+     death_focus: Option<u8>,
+     /// The screen ([`Game::key_screen`]) the menu focus belongs to. Another
+     /// screen in front drops it, as `Gui.setScreen` drops the focus of the
+@@ -5485,6 +5489,10 @@
+                 g.draw_boss_bars(batch);
+             });
+             self.draw_extras(batch);
++            #[cfg(target_arch="wasm32")]
++            if self.screen==Screen::Playing && !self.debug {
++                horizon_client::title::voice_ui::draw_hud(batch,&self.gui.atlas);
++            }
+         }
+         if show_hud {
+             // Hud.nextContextualInfoState: the jump bar, the experience bar or
+@@ -9994,6 +10002,20 @@
+                 });
+             }
+             return;
++        }
++        #[cfg(target_arch="wasm32")]
++        if let WindowEvent::KeyboardInput { event: key, .. } = &event
++            && key.state==ElementState::Pressed && !key.repeat {
++            if key.physical_key==PhysicalKey::Code(KeyCode::F8) {
++                if self.title.as_mut().is_some_and(|title|title.toggle_voice()) { return; }
++                if self.voice_menu.is_some() { self.close_voice_menu(); return; }
++                if self.title.is_none() && self.player.is_some()
++                    && matches!(self.screen,Screen::Playing|Screen::Paused) && !self.screen_over_playing() {
++                    self.open_voice_menu(self.screen==Screen::Playing); return;
++                }
++            } else if key.physical_key==PhysicalKey::Code(KeyCode::Escape) && self.voice_menu.is_some() {
++                self.close_voice_menu(); return;
++            }
+         }
+         // Fullscreen is a window shortcut, before screens consume keyboard input.
+         // Not Alt or Super on their own: leaving the window isn't playing with the keyboard.
+@@ -12245,6 +12267,10 @@
+             passages: Default::default(),
+             pause_menu: true,
+             pause_focus: None,
++            #[cfg(target_arch="wasm32")]
++            voice_menu: None,
++            #[cfg(target_arch="wasm32")]
++            voice_return_to_game: false,
+             death_focus: None,
+             focus_screen: 0,
+             previous_mode: None,
+diff --git a/crates/horizon-client/src/game/interface/screens.rs b/crates/horizon-client/src/game/interface/screens.rs
+--- a/crates/horizon-client/src/game/interface/screens.rs
++++ b/crates/horizon-client/src/game/interface/screens.rs
+@@ -420,7 +420,31 @@
+             icons: pause_icons(w, h, inputs.links, inputs.additions, &inputs.rows),
+         }
+     }
++    #[cfg(target_arch="wasm32")]
++    pub(super) fn open_voice_menu(&mut self,from_game:bool) {
++        self.voice_return_to_game=from_game;
++        self.voice_menu=Some(horizon_client::title::voice_ui::Menu::default());
++        self.pause_menu=true;
++        self.pause_focus=None;
++        self.set_screen(Screen::Paused);
++        self.capture(false);
++    }
++    #[cfg(target_arch="wasm32")]
++    pub(super) fn close_voice_menu(&mut self) {
++        self.voice_menu=None;
++        self.pause_focus=None;
++        if self.voice_return_to_game {
++            self.set_screen(Screen::Playing);
++            self.capture(true);
++        }
++        self.voice_return_to_game=false;
++    }
+     pub(super) fn draw_pause_menu(&mut self, batch: &mut HudBatch) {
++        #[cfg(target_arch="wasm32")]
++        if let Some(menu)=&self.voice_menu {
++            menu.draw(batch,&self.gui.atlas,self.cursor,self.pause_focus,true);
++            return;
++        }
+         let friends = self.friends_shown();
+         let reporting = self.player_reporting_active();
+         let atlas = &self.gui.atlas;
+@@ -590,6 +614,8 @@
+                 }
+             }
+             30 => self.open_split_settings(),
++            #[cfg(target_arch="wasm32")]
++            31 => self.open_voice_menu(false),
+             id @ ADDED_PAGES.. => {
+                 let page = usize::from(id - ADDED_PAGES);
+                 self.open_options_at(false, horizon_client::options_ui::Page::Added(page));
+@@ -623,6 +649,7 @@
+         split
+             .then_some((SPLIT_SETTINGS, 30))
+             .into_iter()
++            .chain(cfg!(target_arch="wasm32").then_some(("Voice Chat...",31)))
+             .chain(added)
+     }
+     pub(super) fn pause_click(&mut self) -> Result<()> {
+@@ -634,6 +661,16 @@
+             let b = HudBatch::new(size, self.settings.gui_scale_inputs());
+             (b.width, b.height)
+         };
++        #[cfg(target_arch="wasm32")]
++        if let Some(menu)=&mut self.voice_menu {
++            let hit=menu.rows(w,h).into_iter().find(|r|r.enabled&&ui::hovered(self.cursor,r.rect[0],r.rect[1],r.rect[2],r.rect[3])).map(|r|r.id);
++            if let Some(id)=hit {
++                self.pause_focus=Some(id);
++                self.audio.play_button_click();
++                if menu.press(id,w,h) {self.close_voice_menu();}
++            }
++            return Ok(());
++        }
+         let fallback;
+         let layout = match self.built_pause(w, h) {
+             Some(layout) => layout,
+@@ -686,6 +723,30 @@
+             let b = HudBatch::new(size, self.settings.gui_scale_inputs());
+             (b.width, b.height)
+         };
++        #[cfg(target_arch="wasm32")]
++        if let Some(menu)=&mut self.voice_menu {
++            let ids:Vec<u8>=menu.rows(w,h).into_iter().filter(|r|r.enabled).map(|r|r.id).collect();
++            if ids.is_empty(){return Ok(());}
++            match key {
++                KeyCode::Enter|KeyCode::Space|KeyCode::NumpadEnter=>{
++                    if let Some(id)=self.pause_focus {
++                        self.audio.play_button_click();
++                        if menu.press(id,w,h){self.close_voice_menu();}
++                    }
++                }
++                KeyCode::Tab|KeyCode::ArrowDown|KeyCode::ArrowRight|KeyCode::ArrowUp|KeyCode::ArrowLeft=>{
++                    let reverse=matches!(key,KeyCode::ArrowUp|KeyCode::ArrowLeft)|| (key==KeyCode::Tab&&self.modifiers.shift_key());
++                    self.pause_focus=Some(match self.pause_focus.and_then(|id|ids.iter().position(|v|*v==id)) {
++                        Some(i) if reverse=>ids[(i+ids.len()-1)%ids.len()],
++                        Some(i)=>ids[(i+1)%ids.len()],
++                        None if reverse=>*ids.last().unwrap(),
++                        None=>ids[0],
++                    });
++                }
++                _=>{}
++            }
++            return Ok(());
++        }
+         let fallback;
+         let layout = match self.built_pause(w, h) {
+             Some(layout) => layout,
+diff --git a/crates/horizon-client/src/game/runtime/control.rs b/crates/horizon-client/src/game/runtime/control.rs
+--- a/crates/horizon-client/src/game/runtime/control.rs
++++ b/crates/horizon-client/src/game/runtime/control.rs
+@@ -1732,6 +1732,8 @@
+     }
+ 
+     fn screen_name(&self) -> &'static str {
++        #[cfg(target_arch="wasm32")]
++        if self.voice_menu.is_some() || self.title.as_ref().is_some_and(|t|t.voice_open()) {return "voice-chat";}
+         if self.screen == Screen::Win {
+             return "win";
+         }
+diff --git a/crates/horizon-client/src/title/voice_ui.rs b/crates/horizon-client/src/title/voice_ui.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/horizon-client/src/title/voice_ui.rs
+@@ -0,0 +1,167 @@
++//! Native Minecraft GUI for the browser voice transport. No DOM controls.
++use crate::{hud::{HudAtlas, HudBatch, rgba}, text::Text, ui};
++use serde_json::Value;
++
++#[derive(Clone, Debug, Default)]
++pub struct Menu { page: u8, selected: usize }
++#[derive(Clone, Debug)]
++pub struct Row {
++    pub id: u8,
++    pub rect: [f32;4],
++    pub label: String,
++    pub enabled: bool,
++    action: String,
++}
++fn state() -> Value {
++    #[cfg(target_arch="wasm32")]
++    { serde_json::from_str(&horizon_os::web::voice_state()).unwrap_or_default() }
++    #[cfg(not(target_arch="wasm32"))]
++    { Value::Null }
++}
++fn flag(s:&Value,k:&str)->bool { s[k].as_bool().unwrap_or(false) }
++fn string<'a>(s:&'a Value,k:&str, fallback:&'a str)->&'a str { s[k].as_str().unwrap_or(fallback) }
++fn number(s:&Value,k:&str,fallback:i64)->i64 { s[k].as_i64().unwrap_or(fallback) }
++fn short(s:&str,n:usize)->String { s.chars().filter(|c| !c.is_control()).take(n).collect() }
++fn name_valid(s:&str)->bool { (3..=16).contains(&s.len()) && s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_') }
++pub fn available()->bool { cfg!(target_arch="wasm32") }
++pub fn ready() {
++    #[cfg(target_arch="wasm32")]
++    horizon_os::web::voice_ready();
++}
++impl Menu {
++    pub fn rows(&self,w:f32,h:f32)->Vec<Row> { self.rows_with(&state(),w,h) }
++    fn rows_with(&self,s:&Value,w:f32,h:f32)->Vec<Row> {
++        let bw=(w-12.0).clamp(120.0,300.0);
++        let x=((w-bw)/2.0).floor();
++        let col=(bw-4.0)/2.0;
++        let mut rows=Vec::new();
++        let mut add=|id:u8,xx:f32,y:f32,ww:f32,label:String,action:String,enabled:bool|{
++            rows.push(Row{id,rect:[xx,y,ww,20.0],label,action,enabled});
++        };
++        let tab=(bw-8.0)/3.0;
++        for (i,n) in ["Voice","Audio","Players"].iter().enumerate() {
++            add(100+i as u8,x+(tab+4.0)*i as f32,23.0,tab,
++                if self.page==i as u8 {format!("» {n}")} else {(*n).into()},
++                format!("tab:{i}"),true);
++        }
++        let busy=flag(s,"busy");
++        let enabled=flag(s,"enabled");
++        let y=47.0;
++        match self.page {
++            0=>{
++                add(103,x,y,bw, if busy {"Starting voice..."} else if enabled {"Disable voice chat"} else {"Enable voice chat"}.into(),"toggle".into(),!busy);
++                add(104,x,y+22.0,col,format!("Mic: {}",if flag(s,"muted") {"Muted"} else {"Unmuted"}),"mute".into(),enabled&&!busy);
++                add(105,x+col+4.0,y+22.0,col,format!("Sound: {}",if flag(s,"deaf") {"Deafened"} else {"On"}),"deafen".into(),enabled&&!busy);
++                let mode=string(s,"mode","ptt");
++                add(106,x,y+44.0,bw,format!("Mode: {}",if mode=="activation" {"Voice activation"} else {"Push-to-talk (V)"}),"mode".into(),!busy);
++                add(107,x,y+66.0,col,format!("Threshold - ({})",number(s,"threshold",8)),"threshold_down".into(),mode=="activation"&&!busy);
++                add(108,x+col+4.0,y+66.0,col,"Threshold +".into(),"threshold_up".into(),mode=="activation"&&!busy);
++            }
++            1=>{
++                add(103,x,y,bw,format!("Microphone: {}",short(string(s,"mic_name","Default"),30)),"device".into(),!busy);
++                add(104,x,y+22.0,bw,format!("Output: {}",short(string(s,"output_name","Default"),30)),"output".into(),!busy);
++                add(105,x,y+44.0,bw,format!("Noise: {}", short(string(s,"noise_label","FastEnhancer Tiny"),35)),"noise".into(),!busy);
++                add(106,x,y+66.0,col,format!("Volume - ({}%)",number(s,"volume",100)),"volume_down".into(),!busy);
++                add(107,x+col+4.0,y+66.0,col,"Volume +".into(),"volume_up".into(),!busy);
++            }
++            _=>{
++                let players=s["players"].as_array();
++                let n=players.map_or(0,|p|p.len());
++                let index=self.selected.min(n.saturating_sub(1));
++                let p=players.and_then(|p|p.get(index));
++                let name=p.and_then(|p|p["name"].as_str()).unwrap_or("");
++                let valid=name_valid(name);
++                let distance=p.and_then(|p|p["distance"].as_f64()).unwrap_or(0.0).max(0.0);
++                let volume=p.and_then(|p|p["volume"].as_f64()).unwrap_or(100.0);
++                let mute=p.is_some_and(|p|flag(p,"muted"));
++                add(103,x,y,28.0,"<".into(),"previous".into(),n>1);
++                add(104,x+32.0,y,bw-64.0,if valid {format!("{} · {:.0}m",name,distance)} else {"No nearby players".into()},"".into(),false);
++                add(105,x+bw-28.0,y,28.0,">".into(),"next".into(),n>1);
++                add(106,x,y+22.0,bw,if mute {"Unmute player"}else{"Mute player"}.into(),format!("player_mute:{name}"),valid);
++                add(107,x,y+44.0,col,format!("Volume - ({volume:.0}%)"),format!("player_volume_down:{name}"),valid);
++                add(108,x+col+4.0,y+44.0,col,"Volume +".into(),format!("player_volume_up:{name}"),valid);
++                add(109,x,y+66.0,bw,"Private relay code...".into(),"host_code".into(),!busy);
++            }
++        }
++        let bottom=(h-24.0).max(y+88.0);
++        add(110,x,bottom,bw,"Done".into(),"done".into(),true);
++        rows
++    }
++    /// Perform only the action belonging to an enabled, visible native widget.
++    pub fn press(&mut self,id:u8,w:f32,h:f32)->bool {
++        let s=state();
++        let Some(row)=self.rows_with(&s,w,h).into_iter().find(|r|r.id==id&&r.enabled) else{return false;};
++        match row.action.as_str() {
++            "done"=>return true,
++            "tab:0"=>self.page=0,
++            "tab:1"=>self.page=1,
++            "tab:2"=>self.page=2,
++            "next"=>{
++                let n=s["players"].as_array().map_or(0,|p|p.len());
++                if n>0 {self.selected=(self.selected.min(n-1)+1)%n;}
++            },
++            "previous"=>{
++                let n=s["players"].as_array().map_or(0,|p|p.len());
++                if n>0 {self.selected=(self.selected.min(n-1)+n-1)%n;}
++            },
++            action=>{
++                #[cfg(target_arch="wasm32")]
++                horizon_os::web::voice_action(action);
++                #[cfg(not(target_arch="wasm32"))]
++                let _=action;
++            }
++        }
++        false
++    }
++    pub fn draw_content(&self,batch:&mut HudBatch,atlas:&HudAtlas,ingame:bool) {
++        let (w,h)=(batch.width,batch.height);
++        ui::menu_background(batch,atlas,0.0,0.0,w,h,ingame);
++        let s=state();
++        let title="Voice Chat";
++        let tw=HudBatch::text_width(atlas,title);
++        batch.text(atlas,title,((w-tw)/2.0).floor(),6.0,u32::MAX,true);
++        let line = if let Some(err)=s["error"].as_str().filter(|v|!v.is_empty()) {
++            short(err,45)
++        } else if flag(&s,"busy") {"Requesting microphone permission...".into()}
++        else if flag(&s,"connected") {format!("Connected · {} nearby",number(&s,"nearby",0))}
++        else if flag(&s,"enabled") {"Connecting to voice...".into()} else {"Voice is off · microphone stays private".into()};
++        if h>=190.0 {
++            let tw=HudBatch::text_width(atlas,&line);
++            batch.text(atlas,&line,((w-tw)/2.0).max(2.0).floor(),(h-38.0).max(138.0),rgba(174,174,174,255),true);
++        }
++    }
++    pub fn draw(&self,batch:&mut HudBatch,atlas:&HudAtlas,cursor:(f32,f32),focus:Option<u8>,ingame:bool) {
++        self.draw_content(batch,atlas,ingame);
++        crate::widgets::begin_screen(||crate::widgets::ScreenInfo::new("voice-chat","Voice Chat".to_owned()));
++        for r in self.rows(batch.width,batch.height){
++            let hovered=r.enabled&&(ui::hovered(cursor,r.rect[0],r.rect[1],r.rect[2],r.rect[3])||focus==Some(r.id));
++            ui::focused_button(batch,atlas,r.rect,&Text::literal(&r.label),r.enabled,hovered,false,None,None);
++        }
++    }
++}
++/// Small native HUD, drawn through the game's ordinary atlas and font.
++pub fn draw_hud(batch:&mut HudBatch,atlas:&HudAtlas) {
++    if !available(){return;}
++    let s=state();
++    if !flag(&s,"enabled"){return;}
++    let speaking=flag(&s,"speaking");
++    let muted=flag(&s,"muted")||flag(&s,"deaf");
++    let col=if muted {rgba(237,111,105,255)}else if speaking {rgba(112,233,128,255)}else{rgba(230,230,230,255)};
++    let title=if muted {"Voice muted".into()}else if speaking {"Speaking".into()}else{format!("Voice · {}",number(&s,"nearby",0))};
++    let width=HudBatch::text_width(atlas,&title)+19.0;
++    batch.fill(atlas,4.0,4.0,width,14.0,rgba(0,0,0,130));
++    // Rectangular pixel-art microphone, drawn at the same scale as vanilla HUD.
++    batch.fill(atlas,9.0,6.0,4.0,6.0,col);
++    batch.fill(atlas,7.0,10.0,2.0,3.0,col);batch.fill(atlas,13.0,10.0,2.0,3.0,col);
++    batch.fill(atlas,9.0,13.0,4.0,1.0,col);batch.fill(atlas,10.0,14.0,2.0,2.0,col);
++    batch.text(atlas,&title,19.0,7.0,col,true);
++    if let Some(players)=s["players"].as_array(){
++        for (i,p) in players.iter().filter(|p|flag(p,"speaking")).take(3).enumerate(){
++            let name=short(string(p,"name",""),16);
++            let y=21.0+i as f32*11.0;
++            let tw=HudBatch::text_width(atlas,&name)+8.0;
++            batch.fill(atlas,4.0,y-1.0,tw,10.0,rgba(0,0,0,130));
++            batch.text(atlas,&name,8.0,y,rgba(112,233,128,255),true);
++        }
++    }
++}
