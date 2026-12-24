@@ -1,0 +1,211 @@
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+index 22a234be..7e16f4fd 100644
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -72,7 +72,9 @@ fn quick_play_server(saves: &std::path::Path, address: &str, name: String) -> Pe
+ 
+ impl StartupMenu {
+     pub fn new(options: &Options, pack_error: Option<&str>) -> Result<Self> {
+-        let pending = if let Some(address) = &options.server {
++        let pending = if Title::fixed_web_server().is_some() {
++            None
++        } else if let Some(address) = &options.server {
+             Some(quick_play_server(
+                 &super::server_packs::saves(),
+                 address,
+@@ -132,7 +134,7 @@ impl StartupMenu {
+             title.last_server = settings.file.string("lastServer");
+             title.skip_multiplayer_warning = settings.file.bool("skipMultiplayerWarning");
+             // Gui.addInitialScreens: the accessibility onboarding comes first.
+-            if settings.file.bool("onboardAccessibility") {
++            if settings.file.bool("onboardAccessibility") && Title::fixed_web_server().is_none() {
+                 title.start_onboarding();
+             }
+             self.title = Some(title);
+diff --git a/crates/horizon-client/src/game/network/remote/connection.rs b/crates/horizon-client/src/game/network/remote/connection.rs
+index b225fe70..36c145d9 100644
+--- a/crates/horizon-client/src/game/network/remote/connection.rs
++++ b/crates/horizon-client/src/game/network/remote/connection.rs
+@@ -948,6 +948,12 @@ impl Game<'_> {
+             .with_user(|| self.options.player_name());
+         title.last_server = self.settings.file.string("lastServer");
+         title.skip_multiplayer_warning = self.settings.file.bool("skipMultiplayerWarning");
++        if horizon_client::title::Title::fixed_web_server().is_some() {
++            if let Some(reason) = reason { title.fixed_web_profile_error(reason.plain()); }
++            self.show_title(title);
++            self.capture(false);
++            return Ok(());
++        }
+         if single_player && reason.is_none() {
+             self.show_title(title);
+             self.capture(false);
+diff --git a/crates/horizon-client/src/game/runtime/loading_window.rs b/crates/horizon-client/src/game/runtime/loading_window.rs
+index 7669e25e..dd1a3a54 100644
+--- a/crates/horizon-client/src/game/runtime/loading_window.rs
++++ b/crates/horizon-client/src/game/runtime/loading_window.rs
+@@ -492,7 +492,7 @@ pub(super) fn start_game<'a>(
+         game.ui.options.resource_error = Some(error);
+     }
+     match game.options.world.clone() {
+-        _ if game.options.server.is_some() => {
++        _ if game.options.server.is_some() && Title::fixed_web_server().is_none() => {
+             let (address, name) = (
+                 game.options.server.clone().unwrap_or_default(),
+                 game.options.player_name(),
+@@ -543,7 +543,7 @@ pub(super) fn start_game<'a>(
+             title.last_server = game.settings.file.string("lastServer");
+             title.skip_multiplayer_warning = game.settings.file.bool("skipMultiplayerWarning");
+             // Gui.addInitialScreens: the accessibility onboarding comes first.
+-            if game.settings.file.bool("onboardAccessibility") {
++            if game.settings.file.bool("onboardAccessibility") && Title::fixed_web_server().is_none() {
+                 title.start_onboarding();
+             }
+             game.show_title(title);
+diff --git a/crates/horizon-client/src/title.rs b/crates/horizon-client/src/title.rs
+index 7f181412..6daf5f48 100644
+--- a/crates/horizon-client/src/title.rs
++++ b/crates/horizon-client/src/title.rs
+@@ -1597,7 +1597,7 @@ impl Title {
+         Some(Action::Connect {
+             address,
+             lan: false,
+-            realm: true,
++            realm: Self::fixed_web_server().is_none(),
+         })
+     }
+     pub fn take_open_request(&mut self) -> Option<String> {
+@@ -3286,6 +3286,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
+         if self.rules.get_mut().is_some() {
+             return (Action::None, false);
+         }
++        if matches!(self.mode, Mode::Profile(_)) && self.focused_button.is_none() {
++            self.finish_profile();
++            return (Action::None, true);
++        }
+         if matches!(self.mode, Mode::Edit { .. }) && self.focused_button.is_none() {
+             self.confirm_edit();
+             return (Action::None, true);
+@@ -4026,6 +4030,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
+             Mode::Onboarding(_) => self.onboarding_close(),
+             // ConfirmScreen.keyPressed: Escape answers no, which runs `next`.
+             Mode::BanNotice(_) => self.next_ban_notice(),
++            _ if Self::fixed_web_server().is_some() => self.edit_profile(true),
+             _ => self.set_mode(Mode::Main),
+         }
+     }
+diff --git a/crates/horizon-client/src/title/onboarding.rs b/crates/horizon-client/src/title/onboarding.rs
+index bc13ce56..12a72d92 100644
+--- a/crates/horizon-client/src/title/onboarding.rs
++++ b/crates/horizon-client/src/title/onboarding.rs
+@@ -182,7 +182,7 @@ impl Title {
+             self.onboarding_finished = true;
+             // The browser build's first profile waited behind this screen.
+             #[cfg(target_arch = "wasm32")]
+-            if super::profile_screen::first_launch() {
++            if super::profile_screen::first_launch() || Self::fixed_web_server().is_some() {
+                 self.edit_profile(true);
+             }
+         }
+diff --git a/crates/horizon-client/src/title/profile_screen.rs b/crates/horizon-client/src/title/profile_screen.rs
+index a4e5d50d..4042717b 100644
+--- a/crates/horizon-client/src/title/profile_screen.rs
++++ b/crates/horizon-client/src/title/profile_screen.rs
+@@ -126,7 +126,7 @@ pub(super) fn buttons(state: &State, w: f32, h: f32) -> Vec<Button> {
+     } else {
+         "Import Cape..."
+     });
+-    let valid = crate::offline_name::is_valid(&state.profile.name);
++    let valid = valid_profile_name(&state.profile.name);
+     let (h, cx) = (h.ceil(), (w.ceil() / 2.0).floor());
+     let mut buttons = vec![
+         b(x, 92.0, 20.0, "<", true, PREVIOUS),
+@@ -137,7 +137,7 @@ pub(super) fn buttons(state: &State, w: f32, h: f32) -> Vec<Button> {
+         b(x + 102.0, 140.0, 98.0, &cape, true, CAPE),
+     ];
+     if state.first {
+-        let done = crate::lang::get_or("gui.done", "Done");
++        let done = if Title::fixed_web_server().is_some() { text("Launch") } else { crate::lang::get_or("gui.done", "Done") };
+         buttons.push(b(cx - 100.0, h - 28.0, 200.0, &done, valid, DONE));
+     } else {
+         let done = crate::lang::get_or("gui.done", "Done");
+@@ -184,7 +184,7 @@ pub(super) fn draw(
+ ) {
+     let (w, h) = (batch.width.ceil(), batch.height.ceil());
+     crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+-    centered(atlas, batch, &text("Edit Profile"), 15.0, u32::MAX);
++    centered(atlas, batch, &text(if Title::fixed_web_server().is_some() { "Choose Profile" } else { "Edit Profile" }), 15.0, u32::MAX);
+     let x = column(w);
+     let gray = rgba(160, 160, 160, 255);
+     batch.text(atlas, &text("Username"), x, 40.0, gray, true);
+@@ -261,7 +261,7 @@ pub(super) fn click(title: &mut Title, hit: Option<u8>, (x, y): (f32, f32), w: f
+         Some(CAPE) if state.profile.cape => state.profile.cape = false,
+         Some(CAPE) => pick("cape", state),
+         Some(DONE) => title.finish_profile(),
+-        Some(CANCEL) => title.mode = Mode::Main,
++        Some(CANCEL) if Title::fixed_web_server().is_none() => title.mode = Mode::Main,
+         _ => {
+             let [fx, fy, fw, fh] = name_rect(w);
+             state.focused = crate::ui::hovered((x, y), fx, fy, fw, fh);
+@@ -289,15 +289,40 @@ pub(super) fn first_launch() -> bool {
+     profile::load(&dir()).is_none()
+ }
+ 
++fn valid_profile_name(name: &str) -> bool {
++    if Title::fixed_web_server().is_some() {
++        return (3..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
++    }
++    crate::offline_name::is_valid(name)
++}
++
+ impl Title {
++    /// A browser launched by the fixed-host SMP page must stay in the profile/join flow.
++    pub fn fixed_web_server() -> Option<String> {
++        #[cfg(target_arch = "wasm32")]
++        {
++            let mut args = horizon_os::env::args();
++            while let Some(arg) = args.next() {
++                if arg == "--server" { return args.next().filter(|s| !s.is_empty()); }
++            }
++        }
++        None
++    }
++
++    pub fn fixed_web_profile_error(&mut self, message: String) {
++        self.edit_profile(true);
++        if let Mode::Profile(state) = &mut self.mode { state.message = Some(message); }
++    }
++
+     /// Opens Edit Profile; `first` when the player has no profile yet.
+     pub fn edit_profile(&mut self, first: bool) {
+-        self.mode = Mode::Profile(Box::new(State::new(first)));
++        self.mode = Mode::Profile(Box::new(State::new(first || Self::fixed_web_server().is_some())));
+     }
+ 
+     /// The browser build's start: the saved profile applied, or Edit
+     /// Profile to make the first.
+     pub fn start_profile(&mut self) {
++        if Self::fixed_web_server().is_some() { self.edit_profile(true); return; }
+         let dir = dir();
+         match profile::load(&dir) {
+             Some(p) => profile::apply(&dir, &self.resources, &p),
+@@ -310,7 +335,7 @@ impl Title {
+         let Mode::Profile(state) = &mut self.mode else {
+             return;
+         };
+-        if !crate::offline_name::is_valid(&state.profile.name) {
++        if !valid_profile_name(&state.profile.name) {
+             return;
+         }
+         let dir = dir();
+@@ -319,6 +344,11 @@ impl Title {
+             return;
+         }
+         profile::apply(&dir, &self.resources, &state.profile);
++        if let Some(address) = Self::fixed_web_server() {
++            crate::multiplayer::remember_direct_join(&self.saves, &address);
++            self.connect_request = Some(address);
++            return;
++        }
+         self.mode = Mode::Main;
+     }
+ 
