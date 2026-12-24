@@ -359,7 +359,16 @@ diff --git a/crates/horizon-client/src/game/interface/screens.rs b/crates/horizo
 diff --git a/crates/horizon-client/src/game/runtime/control.rs b/crates/horizon-client/src/game/runtime/control.rs
 --- a/crates/horizon-client/src/game/runtime/control.rs
 +++ b/crates/horizon-client/src/game/runtime/control.rs
-@@ -1732,6 +1732,8 @@
+@@ -370,6 +370,8 @@
+             "position": position,
+             "player_name": self.web_player_name(),
+             "zoom_factor": if self.web_zoom_held() { Some(self.web_zoom_factor_active()) } else { None },
++            "gui_width": self.gui_size().0,
++            "gui_height": self.gui_size().1,
+             "dimension": self.dim.id(),
+             "in_world": self.player.is_some() && self.title.is_none(),
+             "connected": self.remote.is_some(),
+@@ -1732,6 +1734,8 @@
      }
  
      fn screen_name(&self) -> &'static str {
