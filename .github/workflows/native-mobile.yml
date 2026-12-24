@@ -11,7 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: horizon-native-mobile
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   wasm:
     runs-on: ubuntu-24.04
