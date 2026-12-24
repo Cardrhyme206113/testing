@@ -46,6 +46,19 @@ jobs:
           git -C upstream apply "$GITHUB_WORKSPACE/native-mobile.patch"
           git -C upstream apply --check "$GITHUB_WORKSPACE/mobile-menu-touch-fix.patch"
           git -C upstream apply "$GITHUB_WORKSPACE/mobile-menu-touch-fix.patch"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('upstream/crates/horizon-client/src/title/profile_screen.rs')
+          s=p.read_text()
+          old = '        if super::voice_ui::available() {\n            buttons.push(b(cx - 100.0,h - 28.0,98.0,"Voice Chat...",true,VOICE));\n            buttons.push(b(cx + 2.0,h - 28.0,98.0,&done,valid,DONE));\n        } else {\n            buttons.push(b(cx - 100.0,h - 28.0,200.0,&done,valid,DONE));\n        }'
+          new = '        if h > w && h >= 236.0 {\n            buttons.push(b(x,188.0,200.0,&done,valid,DONE));\n            if super::voice_ui::available() { buttons.push(b(x,212.0,200.0,"Voice Chat...",true,VOICE)); }\n        } else if super::voice_ui::available() {\n            buttons.push(b(cx - 100.0,h - 28.0,98.0,"Voice Chat...",true,VOICE));\n            buttons.push(b(cx + 2.0,h - 28.0,98.0,&done,valid,DONE));\n        } else {\n            buttons.push(b(cx - 100.0,h - 28.0,200.0,&done,valid,DONE));\n        }'
+          assert s.count(old)==1, 'profile footer changed unexpectedly'
+          s=s.replace(old,new)
+          old='batch.text(atlas, line, x, 166.0 + i as f32 * 10.0, gray, true);'
+          new='batch.text(atlas, line, x, (if state.first && h > w && h >= 236.0 { 238.0 } else { 190.0 }) + i as f32 * 10.0, gray, true);'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
       - name: Install pinned Rust and bindgen
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
