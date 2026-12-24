@@ -64,7 +64,7 @@ jobs:
           sampler = '''// Native menu touch hit-testing must use the visible canvas rectangle, not
           // device-pixel-scaled Winit coordinates (which can diverge from render size).
           const menuTouchSamples=new Map();let latestMenuTouch=null;
-          for(const kind of ['pointerdown','pointermove','pointerup','pointercancel']){
+          if(typeof window!=='undefined'&&typeof document!=='undefined')for(const kind of ['pointerdown','pointermove','pointerup','pointercancel']){
               window.addEventListener(kind,e=>{
                   const canvas=document.querySelector('canvas');
                   if(e.pointerType!=='touch'||!canvas||e.target!==canvas)return;
