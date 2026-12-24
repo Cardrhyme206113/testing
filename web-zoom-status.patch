@@ -1,0 +1,234 @@
+diff --git a/crates/horizon-client-render/src/extras.rs b/crates/horizon-client-render/src/extras.rs
+--- a/crates/horizon-client-render/src/extras.rs
++++ b/crates/horizon-client-render/src/extras.rs
+@@ -68,6 +68,8 @@
+     /// Held, dropped and burning light sources light their surroundings (`dynamic_light`).
+     pub dynamic_lights: bool,
+     pub zoom: bool,
++    /// Browser-only native zoom fallback; its setting is independent of the retired extra.
++    pub web_zoom: bool,
+     /// A vanilla key name (`key.keyboard.z`).
+     pub zoom_key: String,
+     /// The zoom the key starts at.
+@@ -183,6 +185,7 @@
+             fullbright: false,
+             dynamic_lights: false,
+             zoom: false,
++            web_zoom: true,
+             zoom_key: "key.keyboard.z".into(),
+             zoom_level: 4,
+             zoom_smooth: true,
+@@ -315,6 +318,7 @@
+                 "fullbright" => e.fullbright = flag(e.fullbright),
+                 "dynamicLights" => e.dynamic_lights = flag(e.dynamic_lights),
+                 "zoom" => e.zoom = flag(e.zoom),
++                "webZoom" => e.web_zoom = flag(e.web_zoom),
+                 "zoomKey" if value.starts_with("key.") => e.zoom_key = value.to_owned(),
+                 "zoomLevel" => {
+                     if let Ok(v) = value.parse::<u8>() {
+@@ -455,6 +459,7 @@
+         );
+         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
+         text.push_str(&format!("{FULLBRIGHT_KEY}:{}\n", self.fullbright_key));
++        text.push_str(&format!("webZoom:{}\n", bool_text(self.web_zoom)));
+         self.pvp.serialize(&mut text);
+         text
+     }
+@@ -513,6 +518,10 @@
+ /// The field-of-view modifier target `Camera.tickFov` eases toward: vanilla's
+ /// (`getFieldOfViewModifier`) divided by a mod's zoom (`native_zoom`). A
+ /// zoom of 1 leaves it as is.
++pub fn web_zoom_step(current: f32, steps: i32) -> f32 {
++    (current + steps.clamp(-8, 8) as f32).clamp(2.0, 10.0)
++}
++
+ pub fn fov_target(vanilla: f32, zoom: f32) -> f32 {
+     if zoom == 1.0 { vanilla } else { vanilla / zoom }
+ }
+@@ -994,6 +1003,8 @@
+         let d = Extras::default();
+         assert!(!d.fullbright && !d.dynamic_lights);
+         assert!(!d.zoom && !d.fps && !d.keystrokes && !d.minimap && !d.auto_reconnect);
++        assert!(d.web_zoom);
++        assert!(!Extras::parse("webZoom:false\n").web_zoom);
+         assert!(!d.mouse_tweaks && !d.sort && !d.ui_sound_reserve);
+         assert!(!d.hide_block_particles);
+         assert!(!d.music_page && d.music_off.is_empty());
+diff --git a/crates/horizon-client-render/src/extras_ui.rs b/crates/horizon-client-render/src/extras_ui.rs
+--- a/crates/horizon-client-render/src/extras_ui.rs
++++ b/crates/horizon-client-render/src/extras_ui.rs
+@@ -33,6 +33,8 @@
+     /// It isn't installed: where to get it. A note, not a button: Options > Mods already has the
+     /// one way into the Mods page (`every_setting_and_page_is_reached_from_one_place`).
+     ZoomInstall,
++    /// Built-in browser fallback when native dynamic libraries cannot load.
++    WebZoom,
+     /// Row `.1` of the section registered page `.0` adds (`Place::Extras`).
+     Added(usize, usize),
+ }
+@@ -178,6 +180,10 @@
+         .iter()
+         .position(|m| m.id == ZOOM_ID && m.native.is_some());
+     let Some(i) = found else {
++        if cfg!(target_arch = "wasm32") {
++            let label = format!("{} (Z)", lang::get(ZOOM));
++            return vec![Row::new(ExtraRow::WebZoom, label, Value::Switch(s.extras.web_zoom))];
++        }
+         let note = Row::new(ExtraRow::ZoomInstall, lang::get(ZOOM_INSTALL), Value::Note);
+         return vec![note.live(false)];
+     };
+@@ -254,6 +260,10 @@
+                 Output::Event(Event::NativeSettings(i)),
+             ],
+             ExtraRow::ZoomInstall => Vec::new(),
++            ExtraRow::WebZoom => {
++                s.extras.web_zoom = !s.extras.web_zoom;
++                vec![Output::Event(Event::Changed)]
++            }
+             ExtraRow::Added(page, r) => {
+                 act(page, r, if back { Act::PressBack } else { Act::Press })
+             }
+diff --git a/crates/horizon-client/src/game/interface/extras.rs b/crates/horizon-client/src/game/interface/extras.rs
+--- a/crates/horizon-client/src/game/interface/extras.rs
++++ b/crates/horizon-client/src/game/interface/extras.rs
+@@ -23,6 +23,8 @@
+ 
+ #[derive(Default)]
+ pub(super) struct ExtrasState {
++    #[cfg(target_arch = "wasm32")]
++    web_zoom_factor: Option<f32>,
+     fps: FpsCounter,
+     /// Left and right mouse buttons: held, and their clicks.
+     mouse: [bool; 2],
+@@ -192,12 +194,55 @@
+             rgba: self.extras.minimap.image.clone(),
+         });
+     }
++    /// The browser has no dynamic native libraries. Keep the same hold-and-scroll behaviour
++    /// using the existing camera, not a crop of the rendered canvas.
++    #[cfg(target_arch = "wasm32")]
++    pub(super) fn web_zoom_held(&self) -> bool {
++        self.settings.extras.web_zoom
++            && self.screen == Screen::Playing
++            && self.title.is_none()
++            && self.player.is_some()
++            && self.focused
++            && self.captured
++            && !self.screen_over_playing()
++            && !self.scoping()
++            && !self.replay.playing()
++            && !self.modifiers.control_key()
++            && !self.modifiers.alt_key()
++            && !self.modifiers.super_key()
++            && self.physical_keys.contains(&winit::keyboard::KeyCode::KeyZ)
++    }
++    #[cfg(target_arch = "wasm32")]
++    pub(super) fn web_zoom_factor_active(&self) -> f32 {
++        self.extras.web_zoom_factor.unwrap_or(f32::from(self.settings.extras.zoom_level.clamp(2, 10)))
++    }
++    #[cfg(target_arch = "wasm32")]
++    pub(super) fn web_zoom_clear(&mut self) {
++        self.extras.web_zoom_factor = None;
++    }
++    #[cfg(target_arch = "wasm32")]
++    pub(super) fn web_zoom_scroll(&mut self, steps: i32) -> bool {
++        if self.native_zoom_now().is_some() || !self.web_zoom_held() {
++            return false;
++        }
++        let starting = f32::from(self.settings.extras.zoom_level.clamp(2, 10));
++        let current = self.extras.web_zoom_factor.unwrap_or(starting);
++        self.extras.web_zoom_factor = Some(horizon_client::extras::web_zoom_step(current, steps));
++        true
++    }
+     /// A mod's zoom in effect (`native_zoom`): (factor, smooth, turning
+     /// scale); none is 1.
+     fn zoom_now(&self) -> (f32, bool, f64) {
+-        self.native_zoom_now().map_or((1.0, true, 1.0), |z| {
+-            (z.factor, z.smooth, f64::from(z.turn))
+-        })
++        if let Some(z) = self.native_zoom_now() {
++            return (z.factor, z.smooth, f64::from(z.turn));
++        }
++        #[cfg(target_arch = "wasm32")]
++        if self.web_zoom_held() {
++            let factor = self.web_zoom_factor_active();
++            let turn = if self.settings.extras.zoom_sensitivity { 1.0 / f64::from(factor) } else { 1.0 };
++            return (factor, self.settings.extras.zoom_smooth, turn);
++        }
++        (1.0, true, 1.0)
+     }
+     /// The field-of-view modifier target, divided by a smooth zoom.
+     pub(super) fn zoomed_fov_target(&self, vanilla: f32) -> f32 {
+diff --git a/crates/horizon-client/src/game/interface/fov.rs b/crates/horizon-client/src/game/interface/fov.rs
+--- a/crates/horizon-client/src/game/interface/fov.rs
++++ b/crates/horizon-client/src/game/interface/fov.rs
+@@ -140,6 +140,8 @@
+     /// `Camera.tick`: the eye height and the field-of-view modifier ease
+     /// halfway toward the player's each tick.
+     pub(super) fn tick_fov(&mut self) {
++        #[cfg(target_arch = "wasm32")]
++        if !self.web_zoom_held() { self.web_zoom_clear(); }
+         let first_person = self.camera_type.is_first_person();
+         let effect = self.fov_effect_scale();
+         let target = self.fov_player().map_or(1.0, |player| {
+diff --git a/crates/horizon-client/src/game/interface/play_input.rs b/crates/horizon-client/src/game/interface/play_input.rs
+--- a/crates/horizon-client/src/game/interface/play_input.rs
++++ b/crates/horizon-client/src/game/interface/play_input.rs
+@@ -421,6 +421,8 @@
+     }
+     /// A mod's `MouseScrolling` cancels the step about to turn the hotbar.
+     pub(super) fn hotbar_scroll_canceled(&mut self, scroll: [f64; 2], steps: [i32; 2]) -> bool {
++        #[cfg(target_arch = "wasm32")]
++        if steps[1] != 0 && self.web_zoom_scroll(steps[1]) { return true; }
+         let mut canceled = false;
+         self.native_mouse_scrolling(
+             scroll,
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -308,6 +308,13 @@
+             }
+         }
+         follow_keymap(&mut event);
++        #[cfg(target_arch = "wasm32")]
++        if matches!(&event, WindowEvent::Focused(false)) ||
++            matches!(&event, WindowEvent::KeyboardInput { event, .. }
++                if event.physical_key == PhysicalKey::Code(KeyCode::KeyZ)
++                    && event.state == ElementState::Released) {
++            self.web_zoom_clear();
++        }
+         // MacosUtil.setCtrlClickEmulatesRightClick: Control + left click is a right click.
+         if let WindowEvent::MouseInput { state, button, .. } = &mut event
+             && *button == MouseButton::Left
+diff --git a/crates/horizon-client/src/game/runtime/control.rs b/crates/horizon-client/src/game/runtime/control.rs
+--- a/crates/horizon-client/src/game/runtime/control.rs
++++ b/crates/horizon-client/src/game/runtime/control.rs
+@@ -368,6 +368,14 @@
+             "fps": self.fps,
+             "frames": self.frames,
+             "position": position,
++            "player_name": self.web_player_name(),
++            "zoom_factor": if self.web_zoom_held() { Some(self.web_zoom_factor_active()) } else { None },
++            "dimension": self.dim.id(),
++            "in_world": self.player.is_some() && self.title.is_none(),
++            "connected": self.remote.is_some(),
++            "screen": self.screen_name(),
++            "yaw": self.yaw,
++            "pitch": self.pitch,
+             "render_distance": self.streaming.radius,
+             "chunks": self.world.chunks.len(),
+             "pending_chunks": self.streaming.pending() + self.pending_uploads.len() + self.remote_backlog(),
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -1694,6 +1694,10 @@
+     pub(super) fn own_profile_uuid(&self) -> Option<u128> {
+         self.remote.as_ref().map(|r| r.profile).filter(|u| *u != 0)
+     }
++    #[cfg(target_arch = "wasm32")]
++    pub(super) fn web_player_name(&self) -> Option<&str> {
++        self.remote.as_ref().map(|r| r.profile_name.as_str()).filter(|name| !name.is_empty())
++    }
+     pub(super) fn remote_player_names(&self) -> Vec<(u32, String)> {
+         self.remote_player_names_body()
+     }
