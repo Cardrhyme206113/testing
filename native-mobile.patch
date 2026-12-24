@@ -1,0 +1,373 @@
+--- a/crates/horizon-os/src/web.rs
++++ b/crates/horizon-os/src/web.rs
+@@ -14,6 +14,184 @@
+ export function horizon_voice_action(action) {
+     try { globalThis.horizonVoiceNativeAction?.(action); } catch(e) { console.warn("Voice action failed",e); }
+ }
++let choice;
++function mobileOn(){
++  if(choice===undefined){
++    try{choice=localStorage.getItem('horizon.mobile.controls')}catch{}
++    if(choice!=='on'&&choice!=='off')choice=matchMedia('(pointer:coarse)').matches&&navigator.maxTouchPoints>0?'on':'off';
++  }
++  return choice==='on';
++}
++export function horizon_mobile_enabled(){return mobileOn();}
++export function horizon_mobile_toggle(){
++  choice=mobileOn()?'off':'on';
++  try{localStorage.setItem('horizon.mobile.controls',choice)}catch{}
++  mobileClear(); if(root)root.style.display='none';
++}
++let root, hud, keyboard, editor, stick, thumb, playing=false, held=0, prev=0, pulse=0, dx=0,dy=0;
++let move=null,look=null;const active=new Map();
++const actions=[];
++function enqueue(command){if(actions.length<40)actions.push(command)}
++function ptt(on){try{globalThis.horizonVoiceTouchPTT?.(on)}catch{}}
++function mobileClear(){
++  held=0;pulse=0;dx=0;dy=0;move=look=null;actions.length=0;
++  active.clear();ptt(false);
++  if(thumb)thumb.style.translate='0px 0px';
++  hud?.querySelectorAll('[data-held]').forEach(x=>x.style.filter='');
++  hud?.querySelectorAll('[data-held]').forEach(x=>delete x.dataset.held);
++}
++function css(e,s){Object.assign(e.style,s);return e}
++function make(parent,tag,label,style){const e=document.createElement(tag);if(label)e.textContent=label;css(e,style);parent.append(e);return e}
++function button(parent,label,aria){
++  const b=make(parent,'button',label,{
++    pointerEvents:'auto',touchAction:'none',minWidth:'44px',minHeight:'44px',
++    border:'1px solid #fff9',borderRadius:'4px',background:'#192023a6',
++    color:'white',font:'600 15px system-ui',padding:'5px',userSelect:'none'
++  });
++  b.type='button';b.tabIndex=-1;b.setAttribute('aria-label',aria);return b
++}
++function bind(el, start, update, finish){
++  el.addEventListener('pointerdown',e=>{
++    if(e.pointerType==='mouse'&&e.button!==0)return;
++    const node=el; if(active.has(e.pointerId)||!start(e))return;
++    active.set(e.pointerId,{node,update,finish});e.preventDefault();e.stopPropagation();
++    node.setPointerCapture(e.pointerId);
++  });
++  el.addEventListener('pointermove',e=>{
++    const a=active.get(e.pointerId);if(a?.node!==el)return;
++    a.update?.(e);e.preventDefault();e.stopPropagation();
++  });
++  for(const name of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(name,e=>{
++    const a=active.get(e.pointerId);if(a?.node!==el)return;
++    active.delete(e.pointerId);a.finish?.(e,name==='pointerup');e.stopPropagation();
++  });
++}
++function keyAction(code){
++  const key=({KeyT:'t',KeyE:'e',Escape:'Escape',Enter:'Enter',KeyC:'c'})[code]||code;
++  const target=document.querySelector('canvas')||window;
++  // Browser cannot manufacture native KeyEvent structures. Only discrete
++  // menu transitions use the existing winit keyboard pipeline; holds/look
++  // always enter via the game's Rust mapped actions.
++  target.dispatchEvent(new KeyboardEvent('keydown',{code,key,bubbles:true,cancelable:true}));
++  setTimeout(()=>target.dispatchEvent(new KeyboardEvent('keyup',{code,key,bubbles:true,cancelable:true})),25);
++}
++function edit(send=false){
++  if(!editor)return;
++  editor.hidden=false; editor.style.display='flex'; editor.dataset.send=String(send); editor.querySelector('[type=submit]').textContent=send?'Send':'Insert';
++  editor.elements.text.value='';editor.elements.text.focus();
++}
++function create(){
++  root=make(document.body,'div','',{position:'fixed',inset:'0',pointerEvents:'none',zIndex:'30',touchAction:'none'});
++  hud=make(root,'div','',{position:'absolute',inset:'0',pointerEvents:'none',touchAction:'none'});
++  const lookSurface=make(hud,'div','',{position:'absolute',right:'0',top:'0',width:'61%',height:'100%',pointerEvents:'auto',touchAction:'none'});
++  // Leave native hotbar and bottom-center interaction strip untouched.
++  lookSurface.style.clipPath='polygon(0 0,100% 0,100% 100%,45% 100%,45% 88%,0 88%)';
++  bind(lookSurface,e=>{
++    if(look!==null)return false;
++    look={id:e.pointerId,x:e.clientX,y:e.clientY};return true;
++  },e=>{
++    if(!look||look.id!==e.pointerId)return;
++    const scale=720/Math.max(300,Math.min(innerWidth,innerHeight));
++    dx=Math.max(-260,Math.min(260,dx+(e.clientX-look.x)*scale));
++    dy=Math.max(-260,Math.min(260,dy+(e.clientY-look.y)*scale));
++    look.x=e.clientX;look.y=e.clientY;
++  },e=>{if(look?.id===e.pointerId)look=null});
++  stick=make(hud,'div','',{position:'absolute',bottom:'max(28px, env(safe-area-inset-bottom))',
++    left:'max(19px,env(safe-area-inset-left))',height:'min(25vmin,120px)',aspectRatio:'1',
++    border:'2px solid #fff8',borderRadius:'50%',background:'#16191c60',pointerEvents:'auto',touchAction:'none'});
++  thumb=make(stick,'div','',{position:'absolute',inset:'29%',border:'1px solid #fffc',borderRadius:'50%',background:'#e7edf48a',pointerEvents:'none'});
++  const steer=e=>{
++    const r=stick.getBoundingClientRect(),R=r.width*.37;
++    const x=(e.clientX-r.left-r.width/2)/R,y=(e.clientY-r.top-r.height/2)/R;
++    const mag=Math.max(1,Math.hypot(x,y));
++    thumb.style.translate=(x*R/mag)+'px '+(y*R/mag)+'px';
++    held=(held&~15)|(Math.hypot(x,y)<.22?0:((y<-.34?1:0)|(x<-.34?2:0)|(y>.34?4:0)|(x>.34?8:0)));
++  };
++  bind(stick,e=>{if(move!==null)return false;move=e.pointerId;steer(e);return true},steer,e=>{
++    if(move===e.pointerId){move=null;held&=~15;thumb.style.translate='0px 0px';}
++  });
++  const col=make(hud,'div','',{position:'absolute',right:'max(16px,env(safe-area-inset-right))',bottom:'max(30px,env(safe-area-inset-bottom))',display:'grid',gridTemplateColumns:'repeat(2,minmax(45px,auto))',gap:'7px'});
++  function hold(parent,label,aria,bit){
++    const b=button(parent,label,aria);let id=null;
++    bind(b,e=>{
++      // The active map, not an element-local flag, owns lifecycle after blur.
++      if(id!==null&&active.has(id))return false;
++      id=e.pointerId;b.dataset.held='';b.style.filter='brightness(1.45)';
++      if(bit===0)ptt(true);else {held|=bit;pulse|=bit;}
++      return true;
++    },null,(_e,complete)=>{
++      if(!complete)pulse&=~bit;
++      delete b.dataset.held;b.style.filter='';id=null;
++      if(bit===0)ptt(false);else held&=~bit;
++    });
++  }
++  hold(col,'↑','Jump',16);hold(col,'⚡','Sprint',32);hold(col,'▼','Sneak',64);
++  hold(col,'⚔','Attack',128);hold(col,'◆','Use or place',256);hold(col,'Zoom','Hold to zoom',512);hold(col,'Mic','Hold to talk',0);
++  const top=make(hud,'div','',{position:'absolute',top:'max(8px,env(safe-area-inset-top))',right:'max(9px,env(safe-area-inset-right))',display:'flex',gap:'5px'});
++  function tap(parent,label,aria,key,extra){
++    const b=button(parent,label,aria);b.addEventListener('click',e=>{
++      if(!e.isTrusted)return;
++      if(key==='chat'||key==='inventory'||key==='pause'){
++        keyAction(key==='chat'?'KeyT':key==='inventory'?'KeyE':'Escape');
++      }else enqueue(key);
++      extra?.();
++    });
++  }
++  tap(top,'⇤','Previous hotbar slot','slot-');tap(top,'⇥','Next hotbar slot','slot+');
++  tap(top,'▦','Inventory','inventory');tap(top,'Chat','Open chat','chat',()=>edit(true));tap(top,'Ⅱ','Pause','pause');
++  keyboard=button(root,'⌨','Open on-screen keyboard');
++  css(keyboard,{position:'absolute',bottom:'max(12px,env(safe-area-inset-bottom))',right:'max(12px,env(safe-area-inset-right))'});
++  keyboard.addEventListener('click',()=>edit(false));
++  const back=button(root,'Esc','Back or Escape');
++  css(back,{position:'absolute',top:'max(8px,env(safe-area-inset-top))',right:'max(8px,env(safe-area-inset-right))'});
++  back.id='horizon-mobile-back';back.addEventListener('click',()=>{if(editor&&!editor.hidden){editor.elements.text.blur();editor.hidden=true;editor.style.display='none';}else keyAction('Escape');});
++  editor=make(root,'form','',{position:'absolute',bottom:'max(8px,env(safe-area-inset-bottom))',
++    left:'max(6px,env(safe-area-inset-left))',right:'max(6px,env(safe-area-inset-right))',
++    display:'none',gap:'6px',pointerEvents:'auto',background:'#151515',padding:'6px'});
++  editor.hidden=true;
++  const field=make(editor,'input','',{flex:'1',minWidth:'0',font:'16px system-ui',padding:'8px'});
++  field.name='text';field.type='text';field.maxLength=1024;field.autocomplete='off';field.autocapitalize='off';field.enterKeyHint='done';
++  const insert=button(editor,'Done','Insert text');insert.type='submit';
++  const cancel=button(editor,'×','Close keyboard');
++  function close(){field.blur();editor.style.display='none';editor.hidden=true}
++  cancel.addEventListener('click',close);
++  editor.addEventListener('submit',e=>{e.preventDefault();const value=field.value;if(value)enqueue('text:'+value);if(editor.dataset.send==='true')enqueue('submit');close()});
++  window.addEventListener('blur',mobileClear);
++  document.addEventListener('visibilitychange',()=>{if(document.hidden)mobileClear()});
++  window.addEventListener('pagehide',mobileClear);
++  window.addEventListener('resize',()=>{if(editor.style.display==='none')mobileClear()});
++  document.addEventListener('contextmenu',e=>{if(root.contains(e.target))e.preventDefault()});
++}
++export function horizon_mobile_poll(play, text){
++  const on=mobileOn();
++  if(!on&&!root&&!prev)return '';
++  if(on&&!root)create();
++  if(on){const cv=document.querySelector('canvas');if(cv)cv.style.touchAction='none';}
++  const talk=document.getElementById('hv-talk');
++  if(talk){
++    if(on)talk.style.setProperty('display','none','important');
++    else if(talk.style.getPropertyPriority('display')==='important')talk.style.removeProperty('display');
++  }
++  if(root){
++    root.style.display=on?'block':'none';
++    hud.style.display=on&&play?'block':'none';
++    document.getElementById('horizon-mobile-back').style.display=on&&!play?'block':'none';
++    keyboard.style.display=on&&!play&&text&&editor.hidden?'block':'none';
++    if(playing&&!play){
++      // A chat command opens the keyboard while the same trusted tap is live.
++      // Transitioning to that native screen may clear holds, not its text field.
++      const queued=actions.splice(0);mobileClear();actions.push(...queued.filter(x=>x.startsWith('text:')||x==='submit'));
++    }
++  }
++  playing=play;
++  const follow=actions.shift()||'';
++  if(follow==='submit')queueMicrotask(()=>keyAction('Enter'));
++  if(!held&&!pulse&&!prev&&!dx&&!dy&&!follow)return '';
++  const now=held|pulse;
++  const out=now+','+dx+','+dy+'\n'+follow;
++  prev=now;pulse=0;dx=dy=0;return out;
++}
++
+ export function horizon_download(name, bytes) {
+     const a = document.createElement("a");
+     a.href = URL.createObjectURL(new Blob([bytes.slice()]));
+@@ -145,6 +323,7 @@
+     return lockedCanvas;
+ }
+ export function horizon_pointer_lock(want) {
++    want = want && !mobileOn();
+     wantLock = want;
+     const canvas = document.querySelector("canvas");
+     if (!canvas) return;
+@@ -218,6 +397,9 @@
+ }
+ "#)]
+ extern "C" {
++    fn horizon_mobile_enabled() -> bool;
++    fn horizon_mobile_toggle();
++    fn horizon_mobile_poll(play: bool, text: bool) -> String;
+     fn horizon_voice_ready();
+     fn horizon_voice_state() -> String;
+     fn horizon_voice_action(action: &str);
+@@ -343,6 +525,10 @@
+ pub fn voice_state() -> String { horizon_voice_state() }
+ pub fn voice_action(action: &str) { horizon_voice_action(action); }
+ 
++pub fn mobile_enabled()->bool { horizon_mobile_enabled() }
++pub fn mobile_toggle(){horizon_mobile_toggle();}
++pub fn mobile_poll(play:bool,text:bool)->String {horizon_mobile_poll(play,text)}
++
+ pub fn download(name: &str, bytes: &[u8]) {
+     horizon_download(name, bytes);
+ }
+--- a/crates/horizon-client/src/title/profile_screen.rs
++++ b/crates/horizon-client/src/title/profile_screen.rs
+@@ -21,6 +21,7 @@
+ const DONE: u8 = 86;
+ const CANCEL: u8 = 87;
+ const VOICE: u8 = 88;
++const MOBILE: u8 = 89;
+ 
+ #[derive(Clone, Debug)]
+ pub struct State {
+@@ -142,6 +143,12 @@
+         b(x, 140.0, 98.0, &text("Import Skin..."), true, IMPORT_SKIN),
+         b(x + 102.0, 140.0, 98.0, &cape, true, CAPE),
+     ];
++    #[cfg(target_arch="wasm32")]
++    {
++        let label=if horizon_os::web::mobile_enabled(){"Mobile Controls: On"}else{"Mobile Controls: Off"};
++        // Both normal and tiny displays keep our toggle below the import buttons.
++        buttons.push(b(x,164.0,200.0,label,true,MOBILE));
++    }
+     if state.first {
+         let done = if Title::fixed_web_server().is_some() { text("Launch") } else { crate::lang::get_or("gui.done", "Done") };
+         if super::voice_ui::available() {
+@@ -282,6 +289,8 @@
+     }
+     let n = state.choices();
+     match hit {
++        #[cfg(target_arch="wasm32")]
++        Some(MOBILE) => { horizon_os::web::mobile_toggle(); state.focused=false; },
+         Some(PREVIOUS) => state.set_choice((state.choice() + n - 1) % n),
+         Some(SKIN | NEXT) => state.set_choice((state.choice() + 1) % n),
+         Some(ARMS) => state.profile.slim = !state.profile.slim,
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1955,6 +1955,10 @@
+     pause_menu: bool,
+     pause_focus: Option<u8>,
+     #[cfg(target_arch="wasm32")]
++    mobile_held: u16,
++    #[cfg(target_arch="wasm32")]
++    mobile_touch: Option<u64>,
++    #[cfg(target_arch="wasm32")]
+     voice_menu: Option<horizon_client::title::voice_ui::Menu>,
+     #[cfg(target_arch="wasm32")]
+     voice_return_to_game: bool,
+@@ -9934,7 +9938,72 @@
+     /// shortcut, a special case) never reaches a controller. If a player could want it on one, give
+     /// it a handler both can call and a `gamepad::Route` (screenshot and fullscreen do this). A
+     /// screen's own raw keys, text and mods' key hooks stay raw on purpose.
++    #[cfg(target_arch="wasm32")]
++    fn mobile_frame(&mut self)->Result<()> {
++        let play=self.title.is_none() && self.player.is_some() && self.screen==Screen::Playing
++            && !self.dialog_open() && !self.screen_over_playing();
++        let text=self.text_field_focused();
++        let data=horizon_os::web::mobile_poll(play,text);
++        if data.is_empty(){return Ok(());}
++        let Some((head,command))=data.split_once('\n') else{return Ok(());};
++        let mut vals=head.split(',');
++        let held=vals.next().and_then(|x|x.parse::<u16>().ok()).unwrap_or_default();
++        let dx=vals.next().and_then(|x|x.parse::<f64>().ok()).unwrap_or_default();
++        let dy=vals.next().and_then(|x|x.parse::<f64>().ok()).unwrap_or_default();
++        let held=if play{held & 1023}else{0};
++        let prev=self.mobile_held;
++        self.mobile_held=held;
++        for (i,key) in [KeyCode::KeyW,KeyCode::KeyA,KeyCode::KeyS,KeyCode::KeyD,KeyCode::Space,KeyCode::ControlLeft,KeyCode::ShiftLeft].into_iter().enumerate(){
++            let bit=1<<i;
++            if (held^prev)&bit!=0 {
++                self.mapped_key(key,held&bit!=0,false,key,Source::Agent)?;
++            }
++        }
++        for (bit,button) in [(128,MouseButton::Left),(256,MouseButton::Right)] {
++            if (held^prev)&bit!=0 {
++                self.mouse_mapping(button,held&bit!=0,Source::Agent)?;
++            }
++        }
++        if play && dx.is_finite() && dy.is_finite() && (dx!=0.0||dy!=0.0) {
++            self.turn_player(dx.clamp(-260.0,260.0),dy.clamp(-260.0,260.0));
++        }
++        if let Some(msg)=command.strip_prefix("text:"){
++            if self.text_field_focused(){self.ime_commit(msg);}
++        } else if play {
++            match command {
++                "slot-"=>self.hotbar_step(false),
++                "slot+"=>self.hotbar_step(true),
++                _=>{}
++            }
++        }
++        Ok(())
++    }
++
+     fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {
++        #[cfg(target_arch="wasm32")]
++        if let WindowEvent::Touch(t)=&event {
++            use winit::event::TouchPhase;
++            if horizon_os::web::mobile_enabled() {
++                let menu=self.title.is_some()||self.screen!=Screen::Playing||self.dialog_open();
++                let id=t.id;
++                if t.phase==TouchPhase::Started && menu && self.mobile_touch.is_none() {self.mobile_touch=Some(id);}
++                if self.mobile_touch==Some(id){
++                    let terminal=matches!(t.phase,TouchPhase::Ended|TouchPhase::Cancelled);
++                    let device_id=t.device_id;
++                    let position=t.location;
++                    let phase=t.phase;
++                    if terminal||!menu{self.mobile_touch=None;}
++                    self.handle_window_event_inner(event_loop,WindowEvent::CursorMoved{device_id,position});
++                    if phase==TouchPhase::Started||terminal||!menu{
++                        self.handle_window_event_inner(event_loop,WindowEvent::MouseInput{device_id,
++                            state:if phase==TouchPhase::Started&&menu{ElementState::Pressed}else{ElementState::Released},
++                            button:MouseButton::Left});
++                    }
++                }
++                return;
++            }
++        }
++
+         let pressed = match &event {
+             WindowEvent::KeyboardInput { event, .. } => {
+                 event.state == ElementState::Pressed && !event.repeat
+@@ -11376,6 +11445,8 @@
+                     }
+                     let updated = Instant::now();
+                     self.track_toggle_screens();
++                    #[cfg(target_arch="wasm32")]
++                    self.mobile_frame()?;
+                     self.heal_hold_latches();
+                     horizon_hooks::engine::published(self.is_published());
+                     self.report_activity();
+@@ -12268,6 +12339,10 @@
+             pause_menu: true,
+             pause_focus: None,
+             #[cfg(target_arch="wasm32")]
++            mobile_held: 0,
++            #[cfg(target_arch="wasm32")]
++            mobile_touch: None,
++            #[cfg(target_arch="wasm32")]
+             voice_menu: None,
+             #[cfg(target_arch="wasm32")]
+             voice_return_to_game: false,
+--- a/crates/horizon-client/src/game/interface/extras.rs
++++ b/crates/horizon-client/src/game/interface/extras.rs
+@@ -203,14 +203,14 @@
+             && self.title.is_none()
+             && self.player.is_some()
+             && self.focused
+-            && self.captured
++            && (self.captured || self.mobile_held & 512 != 0)
+             && !self.screen_over_playing()
+             && !self.scoping()
+             && !self.replay.playing()
+             && !self.modifiers.control_key()
+             && !self.modifiers.alt_key()
+             && !self.modifiers.super_key()
+-            && self.physical_keys.contains(&winit::keyboard::KeyCode::KeyZ)
++            && (self.physical_keys.contains(&winit::keyboard::KeyCode::KeyZ) || self.mobile_held & 512 != 0)
+     }
+     #[cfg(target_arch = "wasm32")]
+     pub(super) fn web_zoom_factor_active(&self) -> f32 {
