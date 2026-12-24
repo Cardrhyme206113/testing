@@ -1,0 +1,335 @@
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -9939,12 +9939,48 @@
+     /// it a handler both can call and a `gamepad::Route` (screenshot and fullscreen do this). A
+     /// screen's own raw keys, text and mods' key hooks stay raw on purpose.
+     #[cfg(target_arch="wasm32")]
+-    fn mobile_frame(&mut self)->Result<()> {
++    fn mobile_discrete(&mut self,event_loop:&dyn EventLoopCtl,key:KeyCode)->Result<()>{
++        if self.dialog_open()||self.server_packs.prompt.is_some()||self.code_of_conduct.is_some()
++            ||self.command_prompt.is_some()||self.active_editor_overlay().is_some()||self.loading_overlay_preview_active()
++        {
++            horizon_os::web::mobile_fallback_key(match key {
++                KeyCode::Escape=>"Escape",KeyCode::Enter=>"Enter",KeyCode::KeyE=>"KeyE",_=>"KeyT"});
++            return Ok(());
++        }
++        if self.screen_key_pressed(key,false){return Ok(());}
++        if key==KeyCode::Escape && self.voice_menu.is_some(){self.close_voice_menu();return Ok(());}
++        if self.screen==Screen::Chat{self.chat_key_code(key,None);return Ok(());}
++        if self.screen==Screen::Options{return self.options_key(key,None);}
++        if self.title_input_active() && key==KeyCode::Escape {
++            if let Some(t)=self.title.as_mut(){t.escape();}
++            self.reopen_data_packs(event_loop)?;
++            self.save_title_options();
++            return Ok(());
++        }
++        if self.title.is_none() && self.screen==Screen::Paused && key==KeyCode::Escape {
++            return self.execute_pause_action(0);
++        }
++        if self.title.is_none() && matches!(self.screen,Screen::Playing|Screen::Creative|Screen::Inventory) {
++            if key==KeyCode::Escape {
++                self.key_pressed(key,key)?;
++            } else {
++                self.mapped_key(key,true,false,key,Source::Agent)?;
++                self.mapped_key(key,false,false,key,Source::Agent)?;
++            }
++        } else if key==KeyCode::Escape {
++            horizon_os::web::mobile_fallback_key("Escape");
++        }
++        Ok(())
++    }
++
++    #[cfg(target_arch="wasm32")]
++    fn mobile_frame(&mut self,event_loop:&dyn EventLoopCtl)->Result<()> {
+         let play=self.title.is_none() && self.player.is_some() && self.screen==Screen::Playing
+             && !self.dialog_open() && !self.screen_over_playing();
+         let text=self.text_field_focused();
+-        let data=horizon_os::web::mobile_poll(play,text);
++        let data=horizon_os::web::mobile_poll(play,text,self.title.is_some());
+         if data.is_empty(){return Ok(());}
++        self.last_input=Instant::now();
+         let Some((head,command))=data.split_once('\n') else{return Ok(());};
+         let mut vals=head.split(',');
+         let held=vals.next().and_then(|x|x.parse::<u16>().ok()).unwrap_or_default();
+@@ -9967,12 +10003,27 @@
+         if play && dx.is_finite() && dy.is_finite() && (dx!=0.0||dy!=0.0) {
+             self.turn_player(dx.clamp(-260.0,260.0),dy.clamp(-260.0,260.0));
+         }
+-        if let Some(msg)=command.strip_prefix("text:"){
++        if let Some(msg)=command.strip_prefix("replace:"){
++            // Title fields own their caret and selection; use those exact native handlers,
++            // not a fake profile or a browser-only username.
++            if let Some(title)=self.title.as_mut(){
++                if title.has_caret_field(){
++                    title.field_key(KeyCode::Home,false,false);
++                    title.field_key(KeyCode::End,false,true);
++                    if msg.is_empty(){title.backspace();}else{title.type_text(msg);}
++                }
++            }
++        } else if let Some(msg)=command.strip_prefix("text:"){
+             if self.text_field_focused(){self.ime_commit(msg);}
+-        } else if play {
++        } else {
+             match command {
+-                "slot-"=>self.hotbar_step(false),
+-                "slot+"=>self.hotbar_step(true),
++                "slot-" if play=>self.hotbar_step(false),
++                "slot+" if play=>self.hotbar_step(true),
++                "inventory" if play=>self.mobile_discrete(event_loop,KeyCode::KeyE)?,
++                "chat" if play=>self.mobile_discrete(event_loop,KeyCode::KeyT)?,
++                "pause" if play=>self.mobile_discrete(event_loop,KeyCode::Escape)?,
++                "back"=>self.mobile_discrete(event_loop,KeyCode::Escape)?,
++                "submit" if self.screen==Screen::Chat=>self.mobile_discrete(event_loop,KeyCode::Enter)?,
+                 _=>{}
+             }
+         }
+@@ -9983,8 +10034,9 @@
+         #[cfg(target_arch="wasm32")]
+         if let WindowEvent::Touch(t)=&event {
+             use winit::event::TouchPhase;
+-            if horizon_os::web::mobile_enabled() {
+-                let menu=self.title.is_some()||self.screen!=Screen::Playing||self.dialog_open();
++            // The preference controls only the gameplay HUD, not native menu navigation.
++            let menu=self.title.is_some()||self.screen!=Screen::Playing||self.dialog_open()||self.screen_over_playing();
++            if menu||horizon_os::web::mobile_enabled()||self.mobile_touch==Some(t.id) {
+                 let id=t.id;
+                 if t.phase==TouchPhase::Started && menu && self.mobile_touch.is_none() {self.mobile_touch=Some(id);}
+                 if self.mobile_touch==Some(id){
+@@ -10019,6 +10071,10 @@
+             self.physical_keys.clear();
+             self.physical_buttons.clear();
+             self.drag_button = None;
++            #[cfg(target_arch="wasm32")]
++            {
++                self.mobile_touch = None;
++            }
+         }
+         if let WindowEvent::ModifiersChanged(m) = &event {
+             self.update_modifiers(m.state());
+@@ -11446,7 +11502,7 @@
+                     let updated = Instant::now();
+                     self.track_toggle_screens();
+                     #[cfg(target_arch="wasm32")]
+-                    self.mobile_frame()?;
++                    self.mobile_frame(event_loop)?;
+                     self.heal_hold_latches();
+                     horizon_hooks::engine::published(self.is_published());
+                     self.report_activity();
+--- a/crates/horizon-os/src/web.rs
++++ b/crates/horizon-os/src/web.rs
+@@ -28,7 +28,7 @@
+   try{localStorage.setItem('horizon.mobile.controls',choice)}catch{}
+   mobileClear(); if(root)root.style.display='none';
+ }
+-let root, hud, keyboard, editor, stick, thumb, playing=false, held=0, prev=0, pulse=0, dx=0,dy=0;
++let root, hud, keyboard, editor, stick, thumb, playing=false, titleField=false, held=0, prev=0, pulse=0, dx=0,dy=0;
+ let move=null,look=null;const active=new Map();
+ const actions=[];
+ function enqueue(command){if(actions.length<40)actions.push(command)}
+@@ -69,6 +69,8 @@
+ function keyAction(code){
+   const key=({KeyT:'t',KeyE:'e',Escape:'Escape',Enter:'Enter',KeyC:'c'})[code]||code;
+   const target=document.querySelector('canvas')||window;
++  // A tapped HTML button must not steal focus from Winit's canvas keyboard route.
++  target.focus?.({preventScroll:true});
+   // Browser cannot manufacture native KeyEvent structures. Only discrete
+   // menu transitions use the existing winit keyboard pipeline; holds/look
+   // always enter via the game's Rust mapped actions.
+@@ -77,14 +79,20 @@
+ }
+ function edit(send=false){
+   if(!editor)return;
+-  editor.hidden=false; editor.style.display='flex'; editor.dataset.send=String(send); editor.querySelector('[type=submit]').textContent=send?'Send':'Insert';
++  editor.hidden=false; editor.style.display='flex'; editor.dataset.send=String(send);
++  editor.dataset.replace=String(!send&&titleField);
++  editor.querySelector('[type=submit]').textContent=send?'Send':titleField?'Replace':'Insert';
++  editor.querySelector('[aria-label="Toggle insert or replace"]').style.display=!send&&titleField?'block':'none';
+   editor.elements.text.value='';editor.elements.text.focus();
+ }
+ function create(){
+   root=make(document.body,'div','',{position:'fixed',inset:'0',pointerEvents:'none',zIndex:'30',touchAction:'none'});
++  root.id='horizon-mobile-root';
+   hud=make(root,'div','',{position:'absolute',inset:'0',pointerEvents:'none',touchAction:'none'});
++  hud.id='horizon-mobile-hud';
+   const lookSurface=make(hud,'div','',{position:'absolute',right:'0',top:'0',width:'61%',height:'100%',pointerEvents:'auto',touchAction:'none'});
+   // Leave native hotbar and bottom-center interaction strip untouched.
++  lookSurface.id='horizon-mobile-look';
+   lookSurface.style.clipPath='polygon(0 0,100% 0,100% 100%,45% 100%,45% 88%,0 88%)';
+   bind(lookSurface,e=>{
+     if(look!==null)return false;
+@@ -100,6 +108,7 @@
+     left:'max(19px,env(safe-area-inset-left))',height:'min(25vmin,120px)',aspectRatio:'1',
+     border:'2px solid #fff8',borderRadius:'50%',background:'#16191c60',pointerEvents:'auto',touchAction:'none'});
+   thumb=make(stick,'div','',{position:'absolute',inset:'29%',border:'1px solid #fffc',borderRadius:'50%',background:'#e7edf48a',pointerEvents:'none'});
++  stick.id='horizon-mobile-stick';
+   const steer=e=>{
+     const r=stick.getBoundingClientRect(),R=r.width*.37;
+     const x=(e.clientX-r.left-r.width/2)/R,y=(e.clientY-r.top-r.height/2)/R;
+@@ -129,44 +138,62 @@
+   hold(col,'⚔','Attack',128);hold(col,'◆','Use or place',256);hold(col,'Zoom','Hold to zoom',512);hold(col,'Mic','Hold to talk',0);
+   const top=make(hud,'div','',{position:'absolute',top:'max(8px,env(safe-area-inset-top))',right:'max(9px,env(safe-area-inset-right))',display:'flex',gap:'5px'});
+   function tap(parent,label,aria,key,extra){
+-    const b=button(parent,label,aria);b.addEventListener('click',e=>{
++    const b=button(parent,label,aria);
++    b.addEventListener('pointerdown',e=>{e.preventDefault()});
++    b.addEventListener('click',e=>{
+       if(!e.isTrusted)return;
+-      if(key==='chat'||key==='inventory'||key==='pause'){
+-        keyAction(key==='chat'?'KeyT':key==='inventory'?'KeyE':'Escape');
+-      }else enqueue(key);
++      enqueue(key);
+       extra?.();
+     });
+   }
+   tap(top,'⇤','Previous hotbar slot','slot-');tap(top,'⇥','Next hotbar slot','slot+');
+   tap(top,'▦','Inventory','inventory');tap(top,'Chat','Open chat','chat',()=>edit(true));tap(top,'Ⅱ','Pause','pause');
+   keyboard=button(root,'⌨','Open on-screen keyboard');
++  keyboard.id='horizon-mobile-keyboard';
+   css(keyboard,{position:'absolute',bottom:'max(12px,env(safe-area-inset-bottom))',right:'max(12px,env(safe-area-inset-right))'});
+   keyboard.addEventListener('click',()=>edit(false));
+   const back=button(root,'Esc','Back or Escape');
+   css(back,{position:'absolute',top:'max(8px,env(safe-area-inset-top))',right:'max(8px,env(safe-area-inset-right))'});
+-  back.id='horizon-mobile-back';back.addEventListener('click',()=>{if(editor&&!editor.hidden){editor.elements.text.blur();editor.hidden=true;editor.style.display='none';}else keyAction('Escape');});
++  back.id='horizon-mobile-back';back.addEventListener('click',()=>{if(editor&&!editor.hidden){editor.elements.text.blur();editor.hidden=true;editor.style.display='none';}else enqueue('back');});
+   editor=make(root,'form','',{position:'absolute',bottom:'max(8px,env(safe-area-inset-bottom))',
+     left:'max(6px,env(safe-area-inset-left))',right:'max(6px,env(safe-area-inset-right))',
+     display:'none',gap:'6px',pointerEvents:'auto',background:'#151515',padding:'6px'});
++  editor.id='horizon-mobile-editor';
+   editor.hidden=true;
+   const field=make(editor,'input','',{flex:'1',minWidth:'0',font:'16px system-ui',padding:'8px'});
+   field.name='text';field.type='text';field.maxLength=1024;field.autocomplete='off';field.autocapitalize='off';field.enterKeyHint='done';
+   const insert=button(editor,'Done','Insert text');insert.type='submit';
++  const alternate=button(editor,'Insert','Toggle insert or replace');
++  alternate.addEventListener('click',()=>{
++    const replacing=editor.dataset.replace!=='true';editor.dataset.replace=String(replacing);
++    insert.textContent=replacing?'Replace':'Insert';alternate.textContent=replacing?'Insert':'Replace';
++    field.focus();
++  });
+   const cancel=button(editor,'×','Close keyboard');
+-  function close(){field.blur();editor.style.display='none';editor.hidden=true}
++  function close(){field.blur();editor.style.display='none';editor.hidden=true;document.querySelector('canvas')?.focus({preventScroll:true})}
+   cancel.addEventListener('click',close);
+-  editor.addEventListener('submit',e=>{e.preventDefault();const value=field.value;if(value)enqueue('text:'+value);if(editor.dataset.send==='true')enqueue('submit');close()});
++  editor.addEventListener('submit',e=>{
++    e.preventDefault();const value=field.value;
++    if(editor.dataset.replace==='true')enqueue('replace:'+value);
++    else if(value)enqueue('text:'+value);
++    if(editor.dataset.send==='true')enqueue('submit');close()
++  });
+   window.addEventListener('blur',mobileClear);
+   document.addEventListener('visibilitychange',()=>{if(document.hidden)mobileClear()});
+   window.addEventListener('pagehide',mobileClear);
+   window.addEventListener('resize',()=>{if(editor.style.display==='none')mobileClear()});
+   document.addEventListener('contextmenu',e=>{if(root.contains(e.target))e.preventDefault()});
+ }
+-export function horizon_mobile_poll(play, text){
++export function horizon_mobile_poll(play, text, title){
+   const on=mobileOn();
++  titleField=title;
++  const cv=document.querySelector('canvas');
++  if(cv){
++    if(on||!play){if(!cv.dataset.horizonTouchActionSaved){cv.dataset.horizonTouchActionSaved=cv.style.touchAction||'auto';}cv.style.touchAction='none';}
++    else if(cv.dataset.horizonTouchActionSaved){cv.style.touchAction=cv.dataset.horizonTouchActionSaved;delete cv.dataset.horizonTouchActionSaved;}
++  }
+   if(!on&&!root&&!prev)return '';
+   if(on&&!root)create();
+-  if(on){const cv=document.querySelector('canvas');if(cv)cv.style.touchAction='none';}
+   const talk=document.getElementById('hv-talk');
+   if(talk){
+     if(on)talk.style.setProperty('display','none','important');
+@@ -185,7 +212,7 @@
+   }
+   playing=play;
+   const follow=actions.shift()||'';
+-  if(follow==='submit')queueMicrotask(()=>keyAction('Enter'));
++  // Submit follows text on its own native frame.
+   if(!held&&!pulse&&!prev&&!dx&&!dy&&!follow)return '';
+   const now=held|pulse;
+   const out=now+','+dx+','+dy+'\n'+follow;
+@@ -301,8 +328,10 @@
+ export function horizon_pointer_lock_lost() {
+     const lost = lostLock;
+     lostLock = false;
+-    return lost;
+-}
++    return lost && !mobileOn();
++}
++export function horizon_mobile_page_active(){return mobileOn()&&!document.hidden&&document.hasFocus();}
++export function horizon_mobile_fallback_key(code){queueMicrotask(()=>keyAction(code));}
+ function lock(canvas) {
+     // Refused outside a click or key press: by a rejected promise, or a throw.
+     try {
+@@ -398,8 +427,10 @@
+ "#)]
+ extern "C" {
+     fn horizon_mobile_enabled() -> bool;
++    fn horizon_mobile_page_active() -> bool;
++    fn horizon_mobile_fallback_key(code: &str);
+     fn horizon_mobile_toggle();
+-    fn horizon_mobile_poll(play: bool, text: bool) -> String;
++    fn horizon_mobile_poll(play: bool, text: bool, title: bool) -> String;
+     fn horizon_voice_ready();
+     fn horizon_voice_state() -> String;
+     fn horizon_voice_action(action: &str);
+@@ -526,8 +557,10 @@
+ pub fn voice_action(action: &str) { horizon_voice_action(action); }
+ 
+ pub fn mobile_enabled()->bool { horizon_mobile_enabled() }
++pub fn mobile_page_active()->bool {horizon_mobile_page_active()}
++pub fn mobile_fallback_key(code:&str){horizon_mobile_fallback_key(code)}
+ pub fn mobile_toggle(){horizon_mobile_toggle();}
+-pub fn mobile_poll(play:bool,text:bool)->String {horizon_mobile_poll(play,text)}
++pub fn mobile_poll(play:bool,text:bool,title:bool)->String {horizon_mobile_poll(play,text,title)}
+ 
+ pub fn download(name: &str, bytes: &[u8]) {
+     horizon_download(name, bytes);
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -531,7 +531,17 @@
+         self.input_frame();
+         horizon_client::spans::time("pads", || self.poll_pads(event_loop));
+         self.settle_after_run(event_loop);
++        #[cfg(not(target_arch="wasm32"))]
+         self.pause_if_inactive();
++        #[cfg(target_arch="wasm32")]
++        if horizon_os::web::mobile_page_active() {
++            // Moving focus between HTML touch buttons, the canvas and an IME input
++            // isn't leaving the visible browser tab. Keep the native world focused.
++            self.focused=true;
++            self.focus_lost=None;
++        } else {
++            self.pause_if_inactive();
++        }
+         // Escape releases the browser's pointer lock and never reaches the page.
+         #[cfg(target_arch = "wasm32")]
+         if horizon_os::web::pointer_lock_lost()
+--- a/crates/horizon-client/src/game/interface/client_tick.rs
++++ b/crates/horizon-client/src/game/interface/client_tick.rs
+@@ -16,7 +16,14 @@
+         say_power_change();
+         self.tick_debug_keys()?;
+         self.tick_debug_charts();
++        #[cfg(not(target_arch="wasm32"))]
+         self.tick_tutorial();
++        #[cfg(target_arch="wasm32")]
++        if horizon_os::web::mobile_enabled() {
++            self.tutorial_toasts.clear();
++        } else {
++            self.tick_tutorial();
++        }
+         if self.screen == Screen::Creative {
+             self.refresh_creative_tabs();
+             // CreativeModeInventoryScreen.containerTick: a player without
+--- a/crates/horizon-client/src/game/runtime/control.rs
++++ b/crates/horizon-client/src/game/runtime/control.rs
+@@ -369,6 +369,10 @@
+             "frames": self.frames,
+             "position": position,
+             "player_name": self.web_player_name(),
++            "mobile_controls": horizon_os::web::mobile_enabled(),
++            "mobile_held":self.mobile_held,
++            "mobile_page_active":horizon_os::web::mobile_page_active(),
++            "selected": self.selected + 1,
+             "zoom_factor": if self.web_zoom_held() { Some(self.web_zoom_factor_active()) } else { None },
+             "gui_width": self.gui_size().0,
+             "gui_height": self.gui_size().1,
