@@ -1,0 +1,108 @@
+name: Build Horizon web zoom and location status
+on:
+  workflow_dispatch:
+  push:
+    branches: [horizon-26.3-web-build]
+    paths:
+      - '.github/workflows/web-zoom-status.yml'
+      - 'web-zoom-status.patch'
+permissions:
+  contents: read
+concurrency:
+  group: horizon-web-zoom-status
+  cancel-in-progress: false
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      PIN: fa6cf5bea3e05e04cb47564cb4894162a5980e2a
+      NIGHTLY: nightly-2026-10-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned open-source Horizon client
+        run: |
+          git init upstream
+          git -C upstream remote add origin https://github.com/nobuildersnotools/horizon-web.git
+          git -C upstream fetch --depth 1 origin "$PIN"
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$PIN"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/horizon-web-client.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/horizon-web-client.patch"
+          python3 patch.py upstream/crates/horizon-client/src/lod_net/client.rs "$RUNNER_TEMP/backup/client.rs"
+          python3 graphics-defaults.py upstream/crates/horizon-client-render/src/graphics.rs "$RUNNER_TEMP/backup/graphics.rs"
+          python3 shader-frame-padding.py upstream/crates/horizon-shader-api/src/inputs.rs
+          git -C upstream apply --check "$GITHUB_WORKSPACE/web-zoom-status.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/web-zoom-status.patch"
+      - name: Install pinned Rust and bindgen
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
+          mkdir -p "$RUNNER_TEMP/bindgen"
+          curl -fL --retry 3 'https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz' -o "$RUNNER_TEMP/bindgen.tar.gz"
+          echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  $RUNNER_TEMP/bindgen.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP/bindgen" --strip-components=1
+          echo "$RUNNER_TEMP/bindgen" >> "$GITHUB_PATH"
+      - name: Restore dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target/wasm32-unknown-unknown/fast/deps
+            target/wasm32-unknown-unknown/fast/.fingerprint
+            target/wasm32-unknown-unknown/fast/build
+            target/fast/deps
+            target/fast/.fingerprint
+            target/fast/build
+          key: horizon-wasm-v1-${{ runner.os }}-${{ hashFiles('upstream/Cargo.lock') }}-nightly-2026-10-14
+      - name: Verify the frame layout through Naga WGSL roundtrip
+        working-directory: upstream
+        run: cargo +"$NIGHTLY" test -p horizon-shader-api webgpu_frame_layout_roundtrip --lib --locked
+      - name: Test real zoom arithmetic from patched source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("upstream/crates/horizon-client-render/src/extras.rs").read_text()
+          fn=re.search(r"pub fn web_zoom_step[^\n]*\n[^\n]*\n}", s)
+          assert fn, "zoom step helper not found"
+          Path("/tmp/zoom-test.rs").write_text(fn.group(0)+"""
+          #[test] fn hold_scroll_bounds() {
+              assert_eq!(web_zoom_step(4.0, 0), 4.0);
+              assert_eq!(web_zoom_step(4.0, 1), 5.0);
+              assert_eq!(web_zoom_step(4.0, -1), 3.0);
+              assert_eq!(web_zoom_step(2.0, i32::MIN), 2.0);
+              assert_eq!(web_zoom_step(10.0, i32::MAX), 10.0);
+          }
+          """)
+          PY
+          rustc +"$NIGHTLY" --test /tmp/zoom-test.rs -o /tmp/zoom-test
+          /tmp/zoom-test
+      - name: Build only WebAssembly and JS glue
+        working-directory: upstream
+        run: |
+          free -h
+          df -h .
+          wasm-bindgen --version
+          PROFILE=fast BUNDLE=0 WASM_OPT=0 DIST="$RUNNER_TEMP/horizon-client-build" bash web/build.sh
+          test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client_bg.wasm"
+          test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client.js"
+          du -sh "$RUNNER_TEMP/horizon-client-build/pkg"
+      - name: Package compiler output only
+        run: |
+          mkdir -p output
+          cp -a "$RUNNER_TEMP/horizon-client-build/pkg" output/
+          ( cd output && find pkg -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
+          git -C upstream rev-parse HEAD > output/UPSTREAM_COMMIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-web-zoom-status-26.3
+          path: output/
+          retention-days: 7
+          if-no-files-found: error
