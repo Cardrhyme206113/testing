@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/native-mobile.yml'
       - 'native-mobile.patch'
+      - 'mobile-menu-touch-fix.patch'
 permissions:
   contents: read
 concurrency:
@@ -43,6 +44,8 @@ jobs:
           git -C upstream apply "$GITHUB_WORKSPACE/native-voice.patch"
           git -C upstream apply --check "$GITHUB_WORKSPACE/native-mobile.patch"
           git -C upstream apply "$GITHUB_WORKSPACE/native-mobile.patch"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/mobile-menu-touch-fix.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/mobile-menu-touch-fix.patch"
       - name: Install pinned Rust and bindgen
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
