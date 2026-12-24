@@ -1,0 +1,59 @@
+name: Build matching native Horizon LOD test server
+on:
+  workflow_dispatch:
+  push:
+    branches: [horizon-26.3-web-build]
+    paths: ['.github/workflows/native-lod-test-server.yml']
+permissions:
+  contents: read
+concurrency:
+  group: horizon-native-lod-test-server
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_PROFILE_FAST_OPT_LEVEL: "2"
+      CARGO_PROFILE_FAST_DEBUG: "0"
+      CARGO_PROFILE_FAST_STRIP: "symbols"
+      PIN: fa6cf5bea3e05e04cb47564cb4894162a5980e2a
+      NIGHTLY: nightly-2026-10-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch matching open-source revision
+        run: |
+          git init upstream
+          git -C upstream remote add origin https://github.com/nobuildersnotools/horizon-web.git
+          git -C upstream fetch --depth 1 origin "$PIN"
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$PIN"
+      - name: Install pinned Rust
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+          free -h
+          df -h .
+      - name: Build native engine without audio or controller dependencies
+        working-directory: upstream
+        run: |
+          cargo +"$NIGHTLY" build --locked --profile fast --no-default-features -p horizon-game --bin horizon-client
+          cargo +"$NIGHTLY" build --locked --profile fast -p horizon-server
+      - name: Package native server binaries only
+        run: |
+          mkdir -p output
+          cp target/fast/horizon-client output/horizon-engine
+          cp target/fast/horizon-server output/horizon-server
+          grep -aob 'horizon:lod' output/horizon-engine | head -5 || true
+          (cd output && sha256sum horizon-engine horizon-server > SHA256SUMS)
+          git -C upstream rev-parse HEAD > output/UPSTREAM_COMMIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-native-lod-test-server-26.3
+          path: output/
+          retention-days: 2
+          if-no-files-found: error
