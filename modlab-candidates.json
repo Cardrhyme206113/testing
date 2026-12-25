@@ -1,0 +1,233 @@
+[
+  {
+    "id": "betterdeserttemples",
+    "version": "0.2.4",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/betterdeserttemples-0.2.4/betterdeserttemples.hmod",
+    "sha256": "07e446f04d91c6ceb83a5cd55ad7f09995993587a9e8f52905aa10df64d60d48"
+  },
+  {
+    "id": "betterstrongholds",
+    "version": "0.2.5",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/betterstrongholds-0.2.5/betterstrongholds.hmod",
+    "sha256": "e3e53ad3758188d4dc21ed63a80c8643dbd4370488fdb3972a37a61cc263214e"
+  },
+  {
+    "id": "betterjungletemples",
+    "version": "0.2.0",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/betterjungletemples-0.2.0/betterjungletemples.hmod",
+    "sha256": "74394afa0ebd90f1b24d017ec427dfd744fc8c23da83b33ea3f5c283e9729615"
+  },
+  {
+    "id": "betterfortresses",
+    "version": "0.2.4",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/betterfortresses-0.2.4/betterfortresses.hmod",
+    "sha256": "3c10a6d2063f91ef210902e86ea910d27a8fb5780d707044dfb2e16f41c1daee"
+  },
+  {
+    "id": "bettermineshafts",
+    "version": "0.2.18",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/bettermineshafts-0.2.18/bettermineshafts.hmod",
+    "sha256": "84b088b0cd84e581aa173ee4a5a6cd4bc150814292c048e1ca675529805f4348"
+  },
+  {
+    "id": "betteroceanmonuments",
+    "version": "0.2.2",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/betteroceanmonuments-0.2.2/betteroceanmonuments.hmod",
+    "sha256": "a7849af79156e592f9bdd76e3249e0f9863ec110fa86081cefe82852ed968940"
+  },
+  {
+    "id": "betterwitchhuts",
+    "version": "0.2.0",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/betterwitchhuts-0.2.0/betterwitchhuts.hmod",
+    "sha256": "a3e8391ddc8ccc87a122256e0b10e86751e396dca8829783a16858bc9fda9a87"
+  },
+  {
+    "id": "betterendisland",
+    "version": "0.2.2",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/betterendisland-0.2.2/betterendisland.hmod",
+    "sha256": "331373a2b0517c0b78c47f7cfe7cd5093f63db2c5ed1aa778428fe54ab38a054"
+  },
+  {
+    "id": "mvs",
+    "version": "0.1.0",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mvs-0.1.0/mvs-0.1.0.hmod",
+    "sha256": "19b54b1fecade3ff2894eb598d63629fb6f9aaaad8422eeaee8dd95401592ac2"
+  },
+  {
+    "id": "mns",
+    "version": "0.1.5",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mns-0.1.5/mns.hmod",
+    "sha256": "b947a358dd1e802437197ae0e2d8ba7f326715b538f7d4816718f3531318112e"
+  },
+  {
+    "id": "mes",
+    "version": "0.1.4",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mes-0.1.4/mes.hmod",
+    "sha256": "3ee366672eb1a45b8b6eacc582ce8acece05d7d9d1f610d4af81ab08823292dc"
+  },
+  {
+    "id": "mss",
+    "version": "0.1.0",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mss-0.1.0/mss.hmod",
+    "sha256": "aa9fa862e0fb8e2979a79ca45014b7c84a97d1d67ad0f847e22b2d077d3da91b"
+  },
+  {
+    "id": "mostructures",
+    "version": "0.1.1",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mostructures-0.1.1/mostructures.hmod",
+    "sha256": "dfb5e10ae2d7e54a149e733f2c285b5514d0a2689f5e9a31679f032971a12e1a"
+  },
+  {
+    "id": "underground_villages",
+    "version": "0.1.2",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/underground_villages-0.1.2/underground_villages.hmod",
+    "sha256": "08bbde0c234fb0ef84ba192cb82b56823fedceac7dedb704747e725e57a323ec"
+  },
+  {
+    "id": "yungsbridges",
+    "version": "0.4.1",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/yungsbridges-0.4.1/yungsbridges.hmod",
+    "sha256": "3c3b46a4d1dd0fb9a2deb254519dc7c2f6cc161fd935270ef6e1f4c16e2a6c79"
+  },
+  {
+    "id": "yungsextras",
+    "version": "0.2.10",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/yungsextras-0.2.10/yungsextras.hmod",
+    "sha256": "d494c44be04d065fc1d9f9e04d7373fe7437b6a4cae453bc7d52d869247b591d"
+  },
+  {
+    "id": "towns_and_towers_horizon",
+    "version": "1.13.13",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/towns_and_towers_horizon-1.13.13/towns_and_towers_horizon-1.13.13.hmod",
+    "sha256": "e6883e048b2d5990e66623dae0eccad2c2904a75f9e58f96382119356ab0e72b"
+  },
+  {
+    "id": "create_rs",
+    "version": "0.1.7",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/create_rs-0.1.7/create_rs.hmod",
+    "sha256": "12640c12afcc3acaf0adfb72b7c9734b443db5593533b990cbe0c44b2526c076"
+  },
+  {
+    "id": "mekanism_horizon",
+    "version": "0.2.1",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mekanism_horizon-0.2.1/mekanism_horizon-0.2.1.hmod",
+    "sha256": "b959e665123836ca723f165bee553780b11bc2be142d5325850ab3eb8ed6ceff"
+  },
+  {
+    "id": "refined_storage_horizon",
+    "version": "2.1.7",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/refined_storage_horizon-2.1.7/refined_storage_horizon-2.1.7.hmod",
+    "sha256": "f33a4605f41ea423ce5a89c513324e56714af92d710f1d95251a119863f2ccdd"
+  },
+  {
+    "id": "ae2_horizon",
+    "version": "0.8.7-preview.6.1",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/ae2_horizon-0.8.7-preview.6.1/ae2_horizon-0.8.7-preview.6.1.hmod",
+    "sha256": "7ac636d2590bb4b4dda4f27d6efbe164c45b99f3481e2ff91920dc9e1ef380a2"
+  },
+  {
+    "id": "farmersdelight",
+    "version": "0.5.1",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/farmersdelight-0.5.1/farmersdelight.hmod",
+    "sha256": "74142ecf6c41cf682990ae81ce47e86efdbed8b40be339a87751a8cae3750ef8"
+  },
+  {
+    "id": "sophisticatedcore",
+    "version": "0.4.0",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/sophisticatedcore-0.4.0/sophisticatedcore.hmod",
+    "sha256": "0e8329267f7ba6dc35464310267eba10f697d138b6e624a863ec7aec81e5f8a6"
+  },
+  {
+    "id": "tconstruct",
+    "version": "1.0.1",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/tconstruct-1.0.1/tconstruct.hmod",
+    "sha256": "96523692996712e5af0d3b25fb0dbce06ac538b3bd25e1453462864e1bdda5b6"
+  },
+  {
+    "id": "mocreatures_horizon",
+    "version": "0.11.1",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mocreatures_horizon-0.11.1/mocreatures_horizon-0.11.1.hmod",
+    "sha256": "524456d4b255ef71849d76130671c9fbf294c38c5fe0ffb6129fd051afc85989"
+  },
+  {
+    "id": "jei_horizon",
+    "version": "0.4.9",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/jei_horizon-0.4.9/jei_horizon-0.4.9.hmod",
+    "sha256": "30e9d7532e99ca50617d391f623fb956cc17bcabd3e4d0fdce14eedcd81e309f"
+  },
+  {
+    "id": "tectonic_reworked",
+    "version": "0.1.0",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/tectonic_reworked-0.1.0/tectonic_reworked-0.1.0.hmod",
+    "sha256": "3cbde6fd3fb68a5a5079f3fa59b030998d28969c75a29533b1722db11603cd6e"
+  },
+  {
+    "id": "terraforged",
+    "version": "0.2.0-preview.1",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/terraforged-0.2.0-preview.1/terraforged-0.2.0-preview.1.hmod",
+    "sha256": "24444f69f76f251b7848cf20ed113334615ab69bba2101a8ede5c1e70564090b"
+  },
+  {
+    "id": "storagedrawers",
+    "version": "0.3.9",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/storagedrawers-0.3.9/storagedrawers-horizon-0.3.9.hmod",
+    "sha256": "5b48e3cdfd07dc3e65a512c2b73b1ee909c6c7ba30b417d57e470bdd5e02f3fc"
+  },
+  {
+    "id": "botanypots",
+    "version": "0.2.42",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/botanypots-0.2.42/botanypots.hmod",
+    "sha256": "71ffd07267f1b63166392cfc47dd1cc9a353dc7d9b60fe186c51774d4dfabb2f"
+  },
+  {
+    "id": "mysticalagriculture",
+    "version": "0.2.43",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/mysticalagriculture-0.2.43/mysticalagriculture.hmod",
+    "sha256": "21e909f278cde48d15d0f70955b6610b5c4938efc3dee8742fb2f6253fcc3b6d"
+  },
+  {
+    "id": "toms_storage",
+    "version": "0.3.0",
+    "kind": "native-mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/toms_storage-0.3.0/toms_storage.hmod",
+    "sha256": "a595c0eb1f8b552a711500824bfb2a471fc6a30acd37e14d0581dfc7ce3b2203"
+  },
+  {
+    "id": "simplylight",
+    "version": "0.2.3",
+    "kind": "mod",
+    "url": "https://github.com/horizon-rust/horizon-mods/releases/download/simplylight-0.2.3/simplylight.hmod",
+    "sha256": "c86a2de6af650d1a1cabf17ace2e27bc697247938717561067b8e1bef4de43a2"
+  }
+]
