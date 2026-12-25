@@ -1,0 +1,101 @@
+name: CardSMP mod compatibility lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [cardsmp-modded-lab]
+    paths: ['.github/workflows/cardsmp-modlab.yml','modlab-candidates.json']
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [native, browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PIN: fa6cf5bea3e05e04cb47564cb4894162a5980e2a
+      NIGHTLY: nightly-2026-10-14
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch engine pin
+        run: |
+          git init upstream
+          git -C upstream remote add origin https://github.com/nobuildersnotools/horizon-web.git
+          git -C upstream fetch --depth 1 origin "$PIN"
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$PIN"
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
+      - name: Verify mod packages and check source against actual game API
+        env:
+          CHECK_TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess, tomllib, urllib.request, zipfile, io
+          root=pathlib.Path.cwd()
+          upstream=root/'upstream'
+          outputs=root/'modlab-results'
+          outputs.mkdir(exist_ok=True)
+          rows=json.loads((root/'modlab-candidates.json').read_text())
+          results=[]
+          for r in rows:
+              result={k:r[k] for k in ('id','version','kind')}
+              try:
+                  request=urllib.request.Request(r['url'],headers={'User-Agent':'CardSMP compatibility lab'})
+                  with urllib.request.urlopen(request,timeout=60) as f: data=f.read(64*1024*1024+1)
+                  assert len(data)<=64*1024*1024 and hashlib.sha256(data).hexdigest()==r['sha256']
+                  z=zipfile.ZipFile(io.BytesIO(data))
+                  assert not z.testzip()
+                  m=tomllib.loads(z.read('horizon-mod.toml').decode())
+                  assert m['id']==r['id'] and m['version']==r['version']
+                  result['manifest_kind']='native' if 'native' in m else 'wasm' if 'wasm' in m else 'content'
+                  result['structures']=sum('/worldgen/structure/' in x and x.endswith('.json') for x in z.namelist())
+                  if 'Cargo.toml' not in z.namelist():
+                      result['status']='content-only; runtime test required'
+                  else:
+                      dest=root/'lab-mods'/r['id']
+                      dest.mkdir(parents=True,exist_ok=True)
+                      for member in z.infolist():
+                          p=pathlib.PurePosixPath(member.filename)
+                          assert not p.is_absolute() and '..' not in p.parts
+                          assert not (member.external_attr>>16 & 0o170000)==0o120000
+                      z.extractall(dest)
+                      manifest=dest/'Cargo.toml'
+                      s=manifest.read_text()
+                      api=str(upstream/'crates/horizon-mod-api')
+                      assert '.horizon/sdk/api/crates/horizon-mod-api' in s
+                      s=s.replace('.horizon/sdk/api/crates/horizon-mod-api',api)
+                      manifest.write_text(s)
+                      env=dict(os.environ)
+                      cmd=['cargo','+'+env['NIGHTLY'],'check','--manifest-path',str(manifest),'--lib']
+                      if env['CHECK_TARGET']=='browser':
+                          env['RUSTFLAGS']='--cfg getrandom_backend="wasm_js" -C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128'
+                          cmd[2:2]=['-Z','build-std=std,panic_abort']
+                          cmd+=['--target','wasm32-unknown-unknown']
+                      else:
+                          env['RUSTFLAGS']=''
+                      with (outputs/(r['id']+'.log')).open('wb') as out:
+                          p=subprocess.run(cmd,cwd=upstream,env=env,stdout=out,stderr=subprocess.STDOUT,timeout=900)
+                      result['status']='source check passed' if p.returncode==0 else 'source check failed'
+                      result['exit_code']=p.returncode
+              except Exception as e:
+                  result['status']='error'
+                  result['error']=str(e)
+              results.append(result)
+              print(result,flush=True)
+              (outputs/'results.json').write_text(json.dumps(results,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: modlab-${{ matrix.target }}-checks
+          path: modlab-results/
+          retention-days: 7
+          if-no-files-found: warn
