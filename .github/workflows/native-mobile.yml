@@ -112,6 +112,26 @@ jobs:
                               }'''
           s=s.replace(anchor,replacement,1)
           game.write_text(s)
+          # On WebGPU, honor the browser's preferred 8-bit swapchain format.
+          # Android AHardwareBuffer paths can mishandle forced BGRA presentation.
+          device=Path('upstream/crates/horizon-client-render/src/gfx/device.rs')
+          s=device.read_text()
+          anchor='''    [
+                  wgpu::TextureFormat::Bgra8Unorm,
+                  wgpu::TextureFormat::Rgba8Unorm,
+              ]'''
+          assert s.count(anchor)==1, 'surface format selection changed unexpectedly'
+          replacement='''    #[cfg(target_arch = "wasm32")]
+              if matches!(default, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm)
+                  && formats.contains(&default)
+              {
+                  return default;
+              }
+              [
+                  wgpu::TextureFormat::Bgra8Unorm,
+                  wgpu::TextureFormat::Rgba8Unorm,
+              ]'''
+          device.write_text(s.replace(anchor,replacement,1))
           PY
       - name: Install pinned Rust and bindgen
         run: |
@@ -167,6 +187,18 @@ jobs:
           PROFILE=fast BUNDLE=0 WASM_OPT=0 DIST="$RUNNER_TEMP/horizon-client-build" bash web/build.sh
           test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client_bg.wasm"
           test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client.js"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path(os.environ['RUNNER_TEMP'])/'horizon-client-build/pkg/horizon-client.js'
+          s=p.read_text()
+          anchor='const ret = arg0.getPreferredCanvasFormat();'
+          assert s.count(anchor)==1, 'unexpected WebGPU glue'
+          # Optional URL override for comparison tests; default is native preference.
+          replacement='''const requested = typeof location !== "undefined" ? new URLSearchParams(location.search).get("gpuformat") : null;
+                      const ret = requested === "rgba8unorm" || requested === "bgra8unorm" ? requested : arg0.getPreferredCanvasFormat();'''
+          p.write_text(s.replace(anchor,replacement,1))
+          PY
           du -sh "$RUNNER_TEMP/horizon-client-build/pkg"
       - name: Package compiler output only
         run: |
