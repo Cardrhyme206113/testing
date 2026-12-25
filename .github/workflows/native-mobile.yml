@@ -133,6 +133,77 @@ jobs:
               ]'''
           device.write_text(s.replace(anchor,replacement,1))
           PY
+      - name: Enable dynamic world resolution, preserve full-resolution HUD
+        run: |
+          python3 - upstream <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          def change(path, replacements):
+              p=root/path
+              s=p.read_text()
+              for old,new in replacements:
+                  assert s.count(old)==1, f"{p}: missing or non-unique anchor {old[:90]}"
+                  s=s.replace(old,new,1)
+              p.write_text(s)
+          
+          r='crates/horizon-client-render/src/'
+          change(r+'graphics.rs',[
+          ('            resolution_scale: 100,\n            dynamic_resolution: false,','            resolution_scale: if cfg!(target_arch = "wasm32") { 50 } else { 100 },\n            dynamic_resolution: cfg!(target_arch = "wasm32"),'),
+          ('        // 4x MSAA replaces FXAA and TAA,','        // Migrate old browser profiles once; later user settings remain authoritative.\n        if cfg!(target_arch = "wasm32") && !text.lines().any(|line| line.trim() == "cardSmpDynamicResolution:1") {\n            g.resolution_scale = 50;\n            g.dynamic_resolution = true;\n            g.target_fps = 60;\n        }\n        // 4x MSAA replaces FXAA and TAA,'),
+          ('        text += &format!("msaa4x:{}\\n", bool_text(self.msaa4x));','        text += &format!("msaa4x:{}\\n", bool_text(self.msaa4x));\n        if cfg!(target_arch = "wasm32") { text += "cardSmpDynamicResolution:1\\n"; }'),
+          ])
+          change(r+'dynamic_resolution.rs',[
+          ('    scale: Option<u32>,','    scale: Option<u32>,\n    last_change_down: bool,'),
+          ('        self.window_ms += f64::from(frame_ms);','        if !frame_ms.is_finite() || !(0.0..=2000.0).contains(&frame_ms) || frame_ms == 0.0 {\n            return None; // Paused/background tabs are not performance samples.\n        }\n        let gpu_ms = gpu_ms.filter(|ms| ms.is_finite() && *ms > 0.0);\n        self.window_ms += f64::from(frame_ms);'),
+          ('        let sample = median(timed);','        let mut timed = timed;\n        timed.sort_by(f32::total_cmp);\n        let sample = timed[timed.len() / 2];\n        let p80 = timed[(timed.len() - 1) * 4 / 5];'),
+          ('        } else {\n            now\n        };\n        if next == now {','        } else if has_frame_fallback && now < 100 {\n            // Vsync hides GPU headroom on timestamp-less browsers. Probe up only after\n            // a stable target-paced window; back off for 30 s if a probe was too costly.\n            let wait = if self.last_change_down { 30_000.0 } else { active_pace.settle_ms() };\n            if self.since_change_ms >= wait && sample <= target * 1.03 && p80 <= target * 1.10 {\n                (now + active_pace.step()).min(100)\n            } else { now }\n        } else {\n            now\n        };\n        if next == now {'),
+          ('        self.scale = Some(next);','        self.last_change_down = next < now;\n        self.scale = Some(next);'),
+          ('fn median(mut values: Vec<f32>) -> f32 {\n    values.sort_by(f32::total_cmp);\n    values[values.len() / 2]\n}\n\n',''),
+          ('    fn nothing_changes_at_or_above_100_or_without_gpu_times() {','    fn nothing_changes_at_or_above_100() {'),
+          ('        let mut d = DynamicResolution::new();\n        for _ in 0..1_000 {\n            assert_eq!(d.observe(None, 8.0, 70, 60, Pace::Quick), None);\n        }\n        assert_eq!(d.scale(70), 70);','        let mut d = DynamicResolution::new();\n        for _ in 0..1000 {\n            assert_eq!(d.observe(None, 8.0, 100, 60, Pace::Quick), None);\n        }\n        assert_eq!(d.scale(100), 100);'),
+          ('    #[test]\n    fn reset_goes_back_to_the_floor() {','''    fn untimed(d: &mut DynamicResolution, ms: f32, duration: f32) {
+                  let mut t = 0.0;
+                  while t < duration {
+                      d.observe(None, ms, 50, 60, Pace::Gentle);
+                      t += ms;
+                  }
+              }
+          
+              #[test]
+              fn mobile_vsync_can_recover_quality_and_back_off() {
+                  let mut d = DynamicResolution::new();
+                  untimed(&mut d, 40.0, 20_000.0);
+                  assert_eq!(d.scale(50), 50);
+                  untimed(&mut d, 1000.0 / 60.0, 60_000.0);
+                  assert_eq!(d.scale(50), 100);
+                  untimed(&mut d, 40.0, 60_000.0);
+                  assert_eq!(d.scale(50), 50);
+                  untimed(&mut d, 1000.0 / 60.0, 500.0);
+                  assert_eq!(d.scale(50), 50);
+                  untimed(&mut d, 1000.0 / 60.0, 50_000.0);
+                  assert!(d.scale(50) > 50);
+                  let before = d.scale(50);
+                  assert_eq!(d.observe(None, f32::NAN, 50, 60, Pace::Gentle), None);
+                  assert_eq!(d.observe(None, 100_000.0, 50, 60, Pace::Gentle), None);
+                  assert_eq!(d.scale(50), before);
+              }
+          
+              #[test]
+              fn reset_goes_back_to_the_floor() {'''),
+          ])
+          change(r+'gfx.rs',[
+          ('    pub fn frame_generation_share(&self) -> Option<f32> {','    /// Actual last rendered world target, independent of the UI surface.\n    pub fn world_pixel_size(&self) -> [u32; 2] {\n        self.world_post.size().unwrap_or([self.config.width, self.config.height])\n    }\n    pub fn frame_generation_share(&self) -> Option<f32> {'),
+          ])
+          change('crates/horizon-client/src/perf_overlay.rs',[
+          ('    pub dynamic_scale: Option<u32>,','    pub dynamic_scale: Option<u32>,\n    pub world_pixels: [u32; 2],\n    pub canvas_pixels: [u32; 2],'),
+          ('        let mut line1 = StackStr::<64>::new();\n        let _ = write!(line1, "frame {frame:.1} ms  max {worst:.1}");','        let mut line1 = StackStr::<64>::new();\n        let [w,h] = self.world_pixels;\n        let [cw,ch] = self.canvas_pixels;\n        if w > 0 && h > 0 {\n            let _ = write!(line1, "3D {w}x{h} / UI {cw}x{ch}");\n        } else {\n            let _ = write!(line1, "frame {frame:.1} ms  max {worst:.1}");\n        }'),
+          ])
+          change('crates/horizon-client/src/game/runtime/frame_autotune.rs',[
+          ('    if !settled {\n        return;\n    }','    graph.world_pixels = r.world_pixel_size();\n    graph.canvas_pixels = [r.config.width, r.config.height];\n    if !settled {\n        return;\n    }'),
+          ])
+          print('Applied CardSMP dynamic resolution defaults, browser fallback and overlay.')
+          PY
       - name: Install pinned Rust and bindgen
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
@@ -155,6 +226,11 @@ jobs:
             target/fast/.fingerprint
             target/fast/build
           key: horizon-wasm-v1-${{ runner.os }}-${{ hashFiles('upstream/Cargo.lock') }}-nightly-2026-10-14
+      - name: Test dynamic resolution timing, recovery and floor
+        run: |
+          cd upstream
+          rustc +"$NIGHTLY" --edition=2024 --test crates/horizon-client-render/src/dynamic_resolution.rs -o "$RUNNER_TEMP/dynamic-resolution-tests"
+          "$RUNNER_TEMP/dynamic-resolution-tests"
       - name: Verify the frame layout through Naga WGSL roundtrip
         working-directory: upstream
         run: cargo +"$NIGHTLY" test -p horizon-shader-api webgpu_frame_layout_roundtrip --lib --locked
