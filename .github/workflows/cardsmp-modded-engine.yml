@@ -1,0 +1,282 @@
+name: CardSMP combined modded engine
+on:
+  workflow_dispatch:
+  push:
+    branches: [cardsmp-modded-lab]
+    paths: ['.github/workflows/cardsmp-modded-engine.yml','modlab-integrate.py','modlab-patch-web-vfs.py']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [native,browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      PIN: fa6cf5bea3e05e04cb47564cb4894162a5980e2a
+      NIGHTLY: nightly-2026-10-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned open-source Horizon client
+        run: |
+          git init upstream
+          git -C upstream remote add origin https://github.com/nobuildersnotools/horizon-web.git
+          git -C upstream fetch --depth 1 origin "$PIN"
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$PIN"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/horizon-web-client.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/horizon-web-client.patch"
+          python3 patch.py upstream/crates/horizon-client/src/lod_net/client.rs "$RUNNER_TEMP/backup/client.rs"
+          python3 graphics-defaults.py upstream/crates/horizon-client-render/src/graphics.rs "$RUNNER_TEMP/backup/graphics.rs"
+          python3 shader-frame-padding.py upstream/crates/horizon-shader-api/src/inputs.rs
+          git -C upstream apply --check "$GITHUB_WORKSPACE/web-zoom-status.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/web-zoom-status.patch"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/native-voice.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/native-voice.patch"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/native-mobile.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/native-mobile.patch"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/mobile-menu-touch-fix.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/mobile-menu-touch-fix.patch"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('upstream/crates/horizon-client/src/title/profile_screen.rs')
+          s=p.read_text()
+          old = '        if super::voice_ui::available() {\n            buttons.push(b(cx - 100.0,h - 28.0,98.0,"Voice Chat...",true,VOICE));\n            buttons.push(b(cx + 2.0,h - 28.0,98.0,&done,valid,DONE));\n        } else {\n            buttons.push(b(cx - 100.0,h - 28.0,200.0,&done,valid,DONE));\n        }'
+          new = '        if h > w && h >= 236.0 {\n            buttons.push(b(x,188.0,200.0,&done,valid,DONE));\n            if super::voice_ui::available() { buttons.push(b(x,212.0,200.0,"Voice Chat...",true,VOICE)); }\n        } else if super::voice_ui::available() {\n            buttons.push(b(cx - 100.0,h - 28.0,98.0,"Voice Chat...",true,VOICE));\n            buttons.push(b(cx + 2.0,h - 28.0,98.0,&done,valid,DONE));\n        } else {\n            buttons.push(b(cx - 100.0,h - 28.0,200.0,&done,valid,DONE));\n        }'
+          assert s.count(old)==1, 'profile footer changed unexpectedly'
+          s=s.replace(old,new)
+          old='batch.text(atlas, line, x, 166.0 + i as f32 * 10.0, gray, true);'
+          new='batch.text(atlas, line, x, (if state.first && h > w && h >= 236.0 { 238.0 } else { 190.0 }) + i as f32 * 10.0, gray, true);'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          web=Path('upstream/crates/horizon-os/src/web.rs')
+          s=web.read_text()
+          anchor='let choice;'
+          sampler = '''// Native menu touch hit-testing must use the visible canvas rectangle, not
+          // device-pixel-scaled Winit coordinates (which can diverge from render size).
+          const menuTouchSamples=new Map();let latestMenuTouch=null;
+          if(typeof window!=='undefined'&&typeof document!=='undefined')for(const kind of ['pointerdown','pointermove','pointerup','pointercancel']){
+              window.addEventListener(kind,e=>{
+                  const canvas=document.querySelector('canvas');
+                  if(e.pointerType!=='touch'||!canvas||e.target!==canvas)return;
+                  const rect=canvas.getBoundingClientRect();
+                  if(!(rect.width>0&&rect.height>0))return;
+                  const sample={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height,at:performance.now()};
+                  menuTouchSamples.set(e.pointerId,sample);latestMenuTouch=sample;
+                  if(menuTouchSamples.size>32)menuTouchSamples.delete(menuTouchSamples.keys().next().value);
+              },true);
+          }
+          export function horizon_menu_touch_ratio(id){
+              const sample=menuTouchSamples.get(id)||latestMenuTouch;
+              if(!sample||performance.now()-sample.at>150)return '';
+              if(!Number.isFinite(sample.x)||!Number.isFinite(sample.y))return '';
+              return sample.x+','+sample.y;
+          }
+          '''
+          assert s.count(anchor)==1
+          s=s.replace(anchor,sampler+anchor,1)
+          anchor='    fn horizon_mobile_enabled() -> bool;'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'    fn horizon_menu_touch_ratio(id: u32) -> String;\n'+anchor,1)
+          anchor='pub fn mobile_enabled()->bool { horizon_mobile_enabled() }'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'pub fn menu_touch_ratio(id:u32)->String { horizon_menu_touch_ratio(id) }\n'+anchor,1)
+          web.write_text(s)
+          game=Path('upstream/crates/horizon-client/src/game.rs')
+          s=game.read_text()
+          anchor='                    let position=t.location;'
+          assert s.count(anchor)==1
+          replacement='''                    let mut position=t.location;
+                              if menu {
+                                  // Convert the same trusted canvas event to renderer pixels exactly.
+                                  let sample=horizon_os::web::menu_touch_ratio(id as u32);
+                                  if let Some((x,y))=sample.split_once(',') {
+                                      if let (Ok(x),Ok(y))=(x.parse::<f64>(),y.parse::<f64>()) {
+                                          if x.is_finite()&&y.is_finite() {
+                                              if let Some(r)=&self.renderer {
+                                                  position.x=x*f64::from(r.config.width);
+                                                  position.y=y*f64::from(r.config.height);
+                                              }
+                                          }
+                                      }
+                                  }
+                              }'''
+          s=s.replace(anchor,replacement,1)
+          game.write_text(s)
+          # On WebGPU, honor the browser's preferred 8-bit swapchain format.
+          # Android AHardwareBuffer paths can mishandle forced BGRA presentation.
+          device=Path('upstream/crates/horizon-client-render/src/gfx/device.rs')
+          s=device.read_text()
+          anchor='''    [
+                  wgpu::TextureFormat::Bgra8Unorm,
+                  wgpu::TextureFormat::Rgba8Unorm,
+              ]'''
+          assert s.count(anchor)==1, 'surface format selection changed unexpectedly'
+          replacement='''    #[cfg(target_arch = "wasm32")]
+              if matches!(default, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm)
+                  && formats.contains(&default)
+              {
+                  return default;
+              }
+              [
+                  wgpu::TextureFormat::Bgra8Unorm,
+                  wgpu::TextureFormat::Rgba8Unorm,
+              ]'''
+          device.write_text(s.replace(anchor,replacement,1))
+          PY
+      - name: Enable dynamic world resolution, preserve full-resolution HUD
+        run: |
+          python3 - upstream <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          def change(path, replacements):
+              p=root/path
+              s=p.read_text()
+              for old,new in replacements:
+                  assert s.count(old)==1, f"{p}: missing or non-unique anchor {old[:90]}"
+                  s=s.replace(old,new,1)
+              p.write_text(s)
+          
+          r='crates/horizon-client-render/src/'
+          change(r+'graphics.rs',[
+          ('            resolution_scale: 100,\n            dynamic_resolution: false,','            resolution_scale: if cfg!(target_arch = "wasm32") { 50 } else { 100 },\n            dynamic_resolution: cfg!(target_arch = "wasm32"),'),
+          ('        // 4x MSAA replaces FXAA and TAA,','        // Migrate old browser profiles once; later user settings remain authoritative.\n        if cfg!(target_arch = "wasm32") && !text.lines().any(|line| line.trim() == "cardSmpDynamicResolution:1") {\n            g.resolution_scale = 50;\n            g.dynamic_resolution = true;\n            g.target_fps = 60;\n        }\n        // 4x MSAA replaces FXAA and TAA,'),
+          ('        text += &format!("msaa4x:{}\\n", bool_text(self.msaa4x));','        text += &format!("msaa4x:{}\\n", bool_text(self.msaa4x));\n        if cfg!(target_arch = "wasm32") { text += "cardSmpDynamicResolution:1\\n"; }'),
+          ])
+          change(r+'dynamic_resolution.rs',[
+          ('    scale: Option<u32>,','    scale: Option<u32>,\n    last_change_down: bool,'),
+          ('        self.window_ms += f64::from(frame_ms);','        if !frame_ms.is_finite() || !(0.0..=2000.0).contains(&frame_ms) || frame_ms == 0.0 {\n            return None; // Paused/background tabs are not performance samples.\n        }\n        let gpu_ms = gpu_ms.filter(|ms| ms.is_finite() && *ms > 0.0);\n        self.window_ms += f64::from(frame_ms);'),
+          ('        let sample = median(timed);','        let mut timed = timed;\n        timed.sort_by(f32::total_cmp);\n        let sample = timed[timed.len() / 2];\n        let p80 = timed[(timed.len() - 1) * 4 / 5];'),
+          ('        } else {\n            now\n        };\n        if next == now {','        } else if has_frame_fallback && now < 100 {\n            // Vsync hides GPU headroom on timestamp-less browsers. Probe up only after\n            // a stable target-paced window; back off for 30 s if a probe was too costly.\n            let wait = if self.last_change_down { 30_000.0 } else { active_pace.settle_ms() };\n            if self.since_change_ms >= wait && sample <= target * 1.03 && p80 <= target * 1.10 {\n                (now + active_pace.step()).min(100)\n            } else { now }\n        } else {\n            now\n        };\n        if next == now {'),
+          ('        self.scale = Some(next);','        self.last_change_down = next < now;\n        self.scale = Some(next);'),
+          ('fn median(mut values: Vec<f32>) -> f32 {\n    values.sort_by(f32::total_cmp);\n    values[values.len() / 2]\n}\n\n',''),
+          ('    fn nothing_changes_at_or_above_100_or_without_gpu_times() {','    fn nothing_changes_at_or_above_100() {'),
+          ('        let mut d = DynamicResolution::new();\n        for _ in 0..1_000 {\n            assert_eq!(d.observe(None, 8.0, 70, 60, Pace::Quick), None);\n        }\n        assert_eq!(d.scale(70), 70);','        let mut d = DynamicResolution::new();\n        for _ in 0..1000 {\n            assert_eq!(d.observe(None, 8.0, 100, 60, Pace::Quick), None);\n        }\n        assert_eq!(d.scale(100), 100);'),
+          ('    #[test]\n    fn reset_goes_back_to_the_floor() {','''    fn untimed(d: &mut DynamicResolution, ms: f32, duration: f32) {
+                  let mut t = 0.0;
+                  while t < duration {
+                      d.observe(None, ms, 50, 60, Pace::Gentle);
+                      t += ms;
+                  }
+              }
+          
+              #[test]
+              fn mobile_vsync_can_recover_quality_and_back_off() {
+                  let mut d = DynamicResolution::new();
+                  untimed(&mut d, 40.0, 20_000.0);
+                  assert_eq!(d.scale(50), 50);
+                  untimed(&mut d, 1000.0 / 60.0, 60_000.0);
+                  assert_eq!(d.scale(50), 100);
+                  untimed(&mut d, 40.0, 60_000.0);
+                  assert_eq!(d.scale(50), 50);
+                  untimed(&mut d, 1000.0 / 60.0, 500.0);
+                  assert_eq!(d.scale(50), 50);
+                  untimed(&mut d, 1000.0 / 60.0, 50_000.0);
+                  assert!(d.scale(50) > 50);
+                  let before = d.scale(50);
+                  assert_eq!(d.observe(None, f32::NAN, 50, 60, Pace::Gentle), None);
+                  assert_eq!(d.observe(None, 100_000.0, 50, 60, Pace::Gentle), None);
+                  assert_eq!(d.scale(50), before);
+              }
+          
+              #[test]
+              fn reset_goes_back_to_the_floor() {'''),
+          ])
+          change(r+'gfx.rs',[
+          ('    pub fn frame_generation_share(&self) -> Option<f32> {','    /// Actual last rendered world target, independent of the UI surface.\n    pub fn world_pixel_size(&self) -> [u32; 2] {\n        self.world_post.size().unwrap_or([self.config.width, self.config.height])\n    }\n    pub fn frame_generation_share(&self) -> Option<f32> {'),
+          ])
+          change('crates/horizon-client/src/perf_overlay.rs',[
+          ('    pub dynamic_scale: Option<u32>,','    pub dynamic_scale: Option<u32>,\n    pub world_pixels: [u32; 2],\n    pub canvas_pixels: [u32; 2],'),
+          ('        let mut line1 = StackStr::<64>::new();\n        let _ = write!(line1, "frame {frame:.1} ms  max {worst:.1}");','        let mut line1 = StackStr::<64>::new();\n        let [w,h] = self.world_pixels;\n        let [cw,ch] = self.canvas_pixels;\n        if w > 0 && h > 0 {\n            let _ = write!(line1, "3D {w}x{h} / UI {cw}x{ch}");\n        } else {\n            let _ = write!(line1, "frame {frame:.1} ms  max {worst:.1}");\n        }'),
+          ])
+          change('crates/horizon-client/src/game/runtime/frame_autotune.rs',[
+          ('    if !settled {\n        return;\n    }','    graph.world_pixels = r.world_pixel_size();\n    graph.canvas_pixels = [r.config.width, r.config.height];\n    if !settled {\n        return;\n    }'),
+          ])
+          print('Applied CardSMP dynamic resolution defaults, browser fallback and overlay.')
+          PY
+      - name: Integrate selected ports into the actual game
+        run: |
+          python3 modlab-integrate.py upstream modlab-candidates.json
+          python3 modlab-patch-web-vfs.py upstream
+      - name: Install pinned Rust and bindgen
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
+          mkdir -p "$RUNNER_TEMP/bindgen"
+          curl -fL --retry 3 'https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz' -o "$RUNNER_TEMP/bindgen.tar.gz"
+          echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  $RUNNER_TEMP/bindgen.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP/bindgen" --strip-components=1
+          echo "$RUNNER_TEMP/bindgen" >> "$GITHUB_PATH"
+      - name: Restore compilation cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target/wasm32-unknown-unknown/fast/deps
+            target/wasm32-unknown-unknown/fast/.fingerprint
+            target/wasm32-unknown-unknown/fast/build
+            target/fast/deps
+            target/fast/.fingerprint
+            target/fast/build
+          key: cardsmp-modlab-engine-${{ matrix.target }}-${{ hashFiles('modlab-candidates.json','upstream/Cargo.lock') }}-nightly-2026-10-14
+      - name: Native combined game and server
+        if: matrix.target == 'native'
+        working-directory: upstream
+        run: |
+          free -h
+          df -h .
+          cargo +"$NIGHTLY" build --profile fast --no-default-features -p horizon-game -p horizon-server
+          test -s "$CARGO_TARGET_DIR/fast/horizon-client"
+          test -s "$CARGO_TARGET_DIR/fast/horizon-server"
+      - name: Build only WebAssembly and JS glue
+        if: matrix.target == 'browser'
+        working-directory: upstream
+        run: |
+          free -h
+          df -h .
+          wasm-bindgen --version
+          PROFILE=fast BUNDLE=0 WASM_OPT=0 DIST="$RUNNER_TEMP/horizon-client-build" bash web/build.sh
+          test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client_bg.wasm"
+          test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client.js"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path(os.environ['RUNNER_TEMP'])/'horizon-client-build/pkg/horizon-client.js'
+          s=p.read_text()
+          anchor='const ret = arg0.getPreferredCanvasFormat();'
+          assert s.count(anchor)==1, 'unexpected WebGPU glue'
+          # Optional URL override for comparison tests; default is native preference.
+          replacement='''const requested = typeof location !== "undefined" ? new URLSearchParams(location.search).get("gpuformat") : null;
+                      const ret = requested === "rgba8unorm" || requested === "bgra8unorm" ? requested : arg0.getPreferredCanvasFormat();'''
+          p.write_text(s.replace(anchor,replacement,1))
+          PY
+          du -sh "$RUNNER_TEMP/horizon-client-build/pkg"
+      - name: Package only compiled binaries and public mod inventory
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p output
+          if [ "$TARGET" = browser ]; then
+            cp -a "$RUNNER_TEMP/horizon-client-build/pkg" output/
+          else
+            cp "$CARGO_TARGET_DIR/fast/horizon-client" output/horizon-engine
+            cp "$CARGO_TARGET_DIR/fast/horizon-server" output/horizon-server
+          fi
+          cp modlab-built.json output/MODS.json
+          git -C upstream rev-parse HEAD > output/UPSTREAM_COMMIT
+          ( cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cardsmp-modded-${{ matrix.target }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: error
