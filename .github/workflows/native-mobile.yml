@@ -204,6 +204,67 @@ jobs:
           ])
           print('Applied CardSMP dynamic resolution defaults, browser fallback and overlay.')
           PY
+      - name: Remove all voice chat source and restore fullscreen control
+        run: |
+          python3 - upstream <<'PY'
+          from pathlib import Path
+          import sys,re
+          root=Path(sys.argv[1])
+          client=root/'crates/horizon-client/src'
+          
+          def fix(p,edit):
+           s=p.read_text(); out=edit(s); assert out!=s,p; p.write_text(out)
+          def rep(s,a,b=''):
+           assert s.count(a)==1, a[:100];return s.replace(a,b,1)
+          def cut(s,a,b):
+           assert s.count(a)>=1,a[:100]; start=s.index(a); end=s.index(b,start+len(a)); return s[:start]+s[end:]
+          
+          def title(s):
+           s=rep(s,'pub mod voice_ui;\n');s=rep(s,'{ voice_ui::ready(); title.start_profile(); }','title.start_profile();');s=rep(s,' && !self.voice_open()');s=rep(s,'state.voice_menu.is_none() && ');s=rep(s,'        if self.voice_open() { self.toggle_voice(); return; }\n');return s
+          if 'pub mod voice_ui;' in (client/'title.rs').read_text(): fix(client/'title.rs',title)
+          def profile(s):
+           s=rep(s,'const VOICE: u8 = 88;\n');s=rep(s,'    pub(super) voice_menu: Option<super::voice_ui::Menu>,\n');s=rep(s,'            voice_menu: None,\n');s=cut(s,'    if let Some(menu)=&state.voice_menu {','    let arms = text(')
+           s=rep(s,'            if super::voice_ui::available() { buttons.push(b(x,212.0,200.0,"Voice Chat...",true,VOICE)); }\n');s=cut(s,'        } else if super::voice_ui::available() {','        } else {\n            buttons.push(b(cx - 100.0,h - 28.0,200.0,&done,valid,DONE));');s=cut(s,'        if super::voice_ui::available() {','        buttons.push(b(cx - 154.0, h - 28.0, 150.0, &done, valid, DONE));')
+           s=cut(s,'    if let Some(menu)=&state.voice_menu {','    let (w, h) = (batch.width.ceil(), batch.height.ceil());');s=cut(s,'    if let Some(menu)=&mut state.voice_menu {','    let n = state.choices();');s=cut(s,'    pub fn voice_open(&self)->bool','    /// A browser launched by the fixed-host SMP page');s=rep(s,'w: f32,h:f32) {','w: f32,_h:f32) {');return s
+          fix(client/'title/profile_screen.rs',profile)
+          (client/'title/voice_ui.rs').unlink()
+          def game(s):
+           for name in ['voice_menu: Option<horizon_client::title::voice_ui::Menu>,','voice_return_to_game: bool,']:
+            s=rep(s,'    #[cfg(target_arch="wasm32")]\n    '+name+'\n')
+           for name in ['voice_menu: None,','voice_return_to_game: false,']:
+            s=rep(s,'            #[cfg(target_arch="wasm32")]\n            '+name+'\n')
+           s=rep(s,'            #[cfg(target_arch="wasm32")]\n            if self.screen==Screen::Playing && !self.debug {\n                horizon_client::title::voice_ui::draw_hud(batch,&self.gui.atlas);\n            }\n')
+           s=rep(s,'        if key==KeyCode::Escape && self.voice_menu.is_some(){self.close_voice_menu();return Ok(());}\n')
+           s=cut(s,'        #[cfg(target_arch="wasm32")]\n        if let WindowEvent::KeyboardInput { event: key, .. } = &event\n            && key.state==ElementState::Pressed && !key.repeat {','        // Fullscreen is a window shortcut');return s
+          fix(client/'game.rs',game)
+          def screens(s):
+           s=cut(s,'    #[cfg(target_arch="wasm32")]\n    pub(super) fn open_voice_menu','    pub(super) fn draw_pause_menu');s=cut(s,'        #[cfg(target_arch="wasm32")]\n        if let Some(menu)=&self.voice_menu {','        let friends = self.friends_shown();')
+           s=rep(s,'            #[cfg(target_arch="wasm32")]\n            31 => self.open_voice_menu(false),\n');s=rep(s,'            .chain(cfg!(target_arch="wasm32").then_some(("Voice Chat...",31)))\n')
+           start='        #[cfg(target_arch="wasm32")]\n        if let Some(menu)=&mut self.voice_menu {';assert s.count(start)==2
+           for _ in range(2):
+            i=s.index(start); j=s.index('        let fallback;',i); s=s[:i]+s[j:]
+           return s
+          fix(client/'game/interface/screens.rs',screens)
+          fix(client/'game/runtime/control.rs',lambda s:rep(s,'        #[cfg(target_arch="wasm32")]\n        if self.voice_menu.is_some() || self.title.as_ref().is_some_and(|t|t.voice_open()) {return "voice-chat";}\n'))
+          def web(s):
+           s=cut(s,'export function horizon_voice_ready() {','// Native menu touch hit-testing')
+           s=rep(s,'function ptt(on){try{globalThis.horizonVoiceTouchPTT?.(on)}catch{}}\n');s=rep(s,'active.clear();ptt(false);','active.clear();');s=rep(s,'if(bit===0)ptt(true);else {held|=bit;pulse|=bit;}','held|=bit;pulse|=bit;');s=rep(s,'if(bit===0)ptt(false);else held&=~bit;','held&=~bit;');s=rep(s,"hold(col,'Mic','Hold to talk',0);");s=cut(s,"  const talk=document.getElementById('hv-talk');",'  if(root){')
+           for line in ['    fn horizon_voice_ready();','    fn horizon_voice_state() -> String;','    fn horizon_voice_action(action: &str);','pub fn voice_ready() { horizon_voice_ready(); }','pub fn voice_state() -> String { horizon_voice_state() }','pub fn voice_action(action: &str) { horizon_voice_action(action); }']:
+            s=rep(s,line+'\n')
+           # Fullscreen uses a real trusted user click; keep it available in menus and the world.
+           s=rep(s,"  keyboard=button(root,'⌨','Open on-screen keyboard');",'''  const full=button(root,'⛶','Toggle fullscreen');
+            css(full,{position:'absolute',top:'max(8px,env(safe-area-inset-top))',left:'max(8px,env(safe-area-inset-left))'});
+            full.addEventListener('click',async e=>{if(!e.isTrusted)return;try{
+              if(document.fullscreenElement)await document.exitFullscreen();
+              else if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();
+            }catch(err){console.warn('Fullscreen unavailable',err);}});
+            keyboard=button(root,'⌨','Open on-screen keyboard');''')
+           return s
+          fix(root/'crates/horizon-os/src/web.rs',web)
+          for p in list(client.rglob('*.rs'))+[root/'crates/horizon-os/src/web.rs']:
+           s=p.read_text(); assert not re.search(r'voice_ui|voice_menu|voice_return_to_game|voice_open\(|toggle_voice\(|horizon_voice_|horizonVoice|Hold to talk|hv-talk',s),p
+          print('Removed native voice modules, keys, menus, HUD, state, and Web bindings. Mobile fullscreen retained.')
+          PY
       - name: Install pinned Rust and bindgen
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
@@ -284,7 +345,8 @@ jobs:
           git -C upstream rev-parse HEAD > output/UPSTREAM_COMMIT
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-native-mobile-26.3
+          name: horizon-vanilla-mobile-26.3
           path: output/
           retention-days: 7
           if-no-files-found: error
+
