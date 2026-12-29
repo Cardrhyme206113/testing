@@ -10,23 +10,23 @@ let source=rust.slice(start,end).replace(/^export function /gm,'function ');
 assert(source.includes('horizon.touch.native'));assert(!source.includes('hmt-root'),'visible legacy overlay remains');
 source+='\n;globalThis.bridge={horizon_mobile_enabled,horizon_mobile_pref,horizon_mobile_set_pref,horizon_mobile_toggle,horizon_mobile_poll,horizon_menu_touch_ratio,mobileOn,debug:()=>({held,prev,pulse,ax,ay,active:[...active.keys()],swallowed:[...swallowed],commands:[...commands],imeOpen})};';
 function harness({touch=5,coarse=true,ua='Android',storage=new Map()}={}){
- let now=0,fullscreen=0,writes=0,doc;
+ let now=0,fullscreen=0,writes=0,doc,lastGW=450,lastGH=250;
  class Target{
-  constructor(tag=''){this.tagName=tag.toUpperCase();this.events={};this.style={};this.dataset={};this.attrs={};this.children=[];this.captures=new Set();this.value='';this.selectionStart=this.selectionEnd=0;}
+  constructor(tag=''){this.tagName=tag.toUpperCase();this.events={};const priorities={};this.style={setProperty(k,v,p=''){this[k]=String(v);priorities[k]=p},getPropertyValue(k){return this[k]||''},getPropertyPriority(k){return priorities[k]||''},removeProperty(k){const old=this[k];delete this[k];delete priorities[k];return old}};this.dataset={};this.attrs={};this.children=[];this.captures=new Set();this.value='';this.selectionStart=this.selectionEnd=0;}
   addEventListener(kind,f){(this.events[kind]??=[]).push(f)}
   setAttribute(k,v){this.attrs[k]=v}
   append(e){this.children.push(e)}
   focus(){if(doc.activeElement===this)return;const old=doc.activeElement;doc.activeElement=this;if(old)old.emit('blur');}
   blur(){if(doc.activeElement===this){doc.activeElement=null;this.emit('blur')}}
   setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;}
-  getBoundingClientRect(){return this.rect||{left:20,top:30,width:900,height:500}}
+  getBoundingClientRect(){const r=this.rect||{left:20,top:30,width:900,height:500};return this.style.height?.endsWith?.('px')?{...r,height:parseFloat(this.style.height)}:r}
   setPointerCapture(id){this.captures.add(id)}hasPointerCapture(id){return this.captures.has(id)}releasePointerCapture(id){this.captures.delete(id)}
   dispatchEvent(e){return this.dispatch(e.type,e)}
   dispatch(type,e){for(const f of this.events[type]||[]){f(e);if(e.immediate)break}return e;}
   emit(type,extra={}){return this.dispatch(type,event(type,{target:this,...extra}))}
  }
  function event(type,extra={}){return {type,pointerType:'touch',pointerId:1,button:0,clientX:0,clientY:0,key:'',isComposing:false,defaultPrevented:false,stopped:false,immediate:false,preventDefault(){this.defaultPrevented=true},stopPropagation(){this.stopped=true},stopImmediatePropagation(){this.immediate=true;this.stopped=true},...extra}}
- const win=new Target('window'),body=new Target('body'),html=new Target('html');let canvas=new Target('canvas');canvas.style.touchAction='pan-x';body.append(canvas);
+ const win=new Target('window'),body=new Target('body'),html=new Target('html');win.visualViewport=new Target('visualViewport');Object.assign(win.visualViewport,{height:500,scale:1});let canvas=new Target('canvas');canvas.style.touchAction='pan-x';body.append(canvas);
  doc=new Target('document');Object.assign(doc,{body,documentElement:html,activeElement:null,hidden:false,fullscreenElement:null,querySelector:q=>q==='canvas'?canvas:null,createElement:t=>new Target(t),hasFocus:()=>true});
  html.requestFullscreen=()=>{fullscreen++;doc.fullscreenElement=html;return Promise.resolve()};doc.exitFullscreen=()=>{fullscreen++;doc.fullscreenElement=null;return Promise.resolve()};
  const navigator={get maxTouchPoints(){return touch},get userAgent(){return ua}},ctx={window:win,document:doc,navigator,matchMedia:()=>({get matches(){return coarse}}),localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>{writes++;storage.set(k,v)}},performance:{now:()=>now},console,setTimeout,queueMicrotask,KeyboardEvent:class{constructor(type,extra){Object.assign(this,event(type,extra))}}};
@@ -34,9 +34,9 @@ function harness({touch=5,coarse=true,ua='Android',storage=new Map()}={}){
  const d=ctx.bridge;
  const playLayout=['joy,10,130,80,80','sprint,95,160,20,20','jump,405,180,30,30','down,365,180,30,30','attack,345,136,35,35','use,405,136,35,35','chat,190,5,20,20','pause,215,5,20,20','full,10,5,20,20','settings,250,5,20,20','inv,322,228,20,20',...Array.from({length:9},(_,i)=>'slot'+i+','+(140+i*20)+',228,20,20')].join(';');
  const menuLayout='back,410,228,30,20;full,10,5,20,20;keyboard,410,199,30,20';
- function poll(play=true,text=false,title=false,flying=false,layout=play?playLayout:menuLayout,gw=450,gh=250){let s=d.horizon_mobile_poll(play,text,title,gw,gh,flying,layout);if(!s)return {empty:true,bits:0,dx:0,dy:0,ax:0,ay:0,cmd:''};let [head,...cmd]=s.split('\n'),[bits,dx,dy,ax,ay]=head.split(',').map(Number);assert([bits,dx,dy,ax,ay].every(Number.isFinite));return {empty:false,bits,dx,dy,ax,ay,cmd:cmd.join('\n')};}
+ function poll(play=true,text=false,title=false,flying=false,layout=play?playLayout:menuLayout,gw=450,gh=250){lastGW=gw;lastGH=gh;let s=d.horizon_mobile_poll(play,text,title,gw,gh,flying,layout);if(!s)return {empty:true,bits:0,dx:0,dy:0,ax:0,ay:0,cmd:''};let [head,...cmd]=s.split('\n'),[bits,dx,dy,ax,ay]=head.split(',').map(Number);assert([bits,dx,dy,ax,ay].every(Number.isFinite));return {empty:false,bits,dx,dy,ax,ay,cmd:cmd.join('\n')};}
  function pointer(type,id,x,y,extra={}){
-  let r=canvas.getBoundingClientRect(),e=event(type,{pointerId:id,clientX:r.left+x*r.width/450,clientY:r.top+y*r.height/250,target:canvas,...extra});
+  let r=canvas.getBoundingClientRect(),e=event(type,{pointerId:id,clientX:r.left+x*r.width/lastGW,clientY:r.top+y*r.height/lastGH,target:canvas,...extra});
   win.dispatch(type,e);if(!e.stopped)canvas.dispatch(type,e);return e;
  }
  function tap(id,x,y,extra={}){const a=pointer('pointerdown',id,x,y,extra),b=pointer('pointerup',id,x,y,extra);assert(a.immediate&&b.immediate,'tap not captured');}
@@ -86,7 +86,9 @@ function harness({touch=5,coarse=true,ua='Android',storage=new Map()}={}){
  h.setRect({left:77,top:12,width:675,height:375});poll();tap(24,160,237);assert.equal(poll().cmd,'slot:1');
  // Leaving play clears live bits, then old touches never click the paused menu.
  pointer('pointerdown',25,355,150);assert(poll().bits&128);assert.equal(poll(false).bits,0);assert(pointer('pointerup',25,355,150).immediate);
- const raw=pointer('pointerdown',26,200,100);assert(!raw.immediate&&!raw.defaultPrevented,'native menu touch must pass through');assert.equal(d.horizon_menu_touch_ratio(26),'0.4444444444444444,0.4');pointer('pointerup',26,200,100);
+ const raw=pointer('pointerdown',26,200,100);assert(!raw.immediate&&!raw.defaultPrevented,'native menu touch must pass through');assert.equal(d.horizon_menu_touch_ratio(26),'0.4444444444444444,0.4');
+ pointer('pointerdown',260,100,100);assert.equal(d.horizon_menu_touch_ratio(260),'0.2222222222222222,0.4');assert.equal(d.horizon_menu_touch_ratio(99999),'','missing ID must not use a different live finger');
+ pointer('pointerup',260,100,100);assert.equal(d.horizon_menu_touch_ratio(99999),'','ambiguous terminal event not reusable');pointer('pointermove',26,200,110);assert.equal(d.horizon_menu_touch_ratio(99999),'0.4444444444444444,0.44');pointer('pointerup',26,200,100);
  tap(27,420,235);assert.equal(poll(false).cmd,'back');
  // App's title/menu owns all native field visuals; only optional invisible input.
  poll(false,true,true);tap(28,420,205);assert(d.debug().imeOpen);assert.equal(h.body.children.length,2);assert.equal(h.field.style.opacity,'0');assert.equal(h.field.style.pointerEvents,'none');assert.equal(h.doc.activeElement,h.field);
@@ -99,12 +101,19 @@ function harness({touch=5,coarse=true,ua='Android',storage=new Map()}={}){
  poll();tap(29,200,12);assert(d.debug().imeOpen);h.field.value='\u200bhello';h.field.emit('input');assert.equal(poll().cmd,'chat');assert.equal(poll(false,true,false).cmd,'text:hello');
  h.field.value='\u200bhell';h.field.emit('input');assert.equal(poll(false,true,false).cmd,'erase:1');
  h.field.emit('keydown',{key:'Enter'});assert.equal(poll(false,true,false).cmd,'submit');assert(!d.debug().imeOpen);
+ // Safari's visualViewport may shrink but leave the layout canvas huge.
+ // Fit the real native canvas and map its new GUI rectangles; restore exact
+ // inline style when keyboard closes via the native keyboard button.
+ h.setRect({left:20,top:30,width:900,height:500});h.win.visualViewport.height=500;
+ h.canvas.style.setProperty('height','500px','important');poll(false,true,true);tap(291,420,205);assert(d.debug().imeOpen);h.win.visualViewport.height=300;h.win.visualViewport.emit('resize');assert.equal(h.canvas.style.getPropertyValue('height'),'300px');assert.equal(h.canvas.style.getPropertyPriority('height'),'important');
+ const compactMenu='back,410,128,30,20;full,10,5,20,20;keyboard,410,99,30,20';poll(false,true,true,false,compactMenu,450,150);tap(292,420,108);assert(!d.debug().imeOpen);assert.equal(h.canvas.style.getPropertyValue('height'),'500px');assert.equal(h.canvas.style.getPropertyPriority('height'),'important');
+ h.canvas.style.removeProperty('height');h.win.visualViewport.height=500;poll(false,true,true);tap(293,420,205);h.win.visualViewport.height=280;h.win.visualViewport.emit('resize');assert.equal(h.canvas.style.getPropertyValue('height'),'280px');h.field.blur();assert(!d.debug().imeOpen);assert.equal(h.canvas.style.getPropertyValue('height'),'');h.win.visualViewport.height=500;
  // A menu click can focus a different native field: pending IME must not leak there.
  poll(false,true,true);tap(30,420,205);h.field.value='\u200bnot applied';h.field.emit('input');assert(!pointer('pointerdown',31,200,100).immediate);assert(!d.debug().imeOpen);assert(poll(false,true,true).empty);pointer('pointerup',31,200,100);
  // Disabling controls releases bits and restores the original touch style in play.
  poll();pointer('pointerdown',32,355,150);assert(poll().bits&128);d.horizon_mobile_set_pref('mode',2);assert.equal(poll().bits,0);assert.equal(h.canvas.style.touchAction,'pan-x');assert(!pointer('pointerdown',33,355,150).immediate);assert(pointer('pointerup',32,355,150).immediate);
  d.horizon_mobile_set_pref('mode',1);poll();assert(d.horizon_mobile_enabled());let count=h.writes;d.horizon_mobile_set_pref('mode',1);assert.equal(h.writes,count);d.horizon_mobile_set_pref('opacity',20);assert.equal(d.horizon_mobile_pref('opacity'),1);d.horizon_mobile_set_pref('scale',0);assert.equal(d.horizon_mobile_pref('scale'),.5);
- console.log('PASS native hitboxes, analog axes, simultaneous look/attack, duplicate finger, pulse/cancel, flight and toggles, hotbar exact edges/drag/drop, fullscreen, relayout, canvas offsets/scale, native menu passthrough, invisible live IME, mode/setting persistence');
+ console.log('PASS native hitboxes, analog axes, simultaneous look/attack, duplicate finger, pulse/cancel, flight and toggles, hotbar exact edges/drag/drop, fullscreen, relayout, canvas offsets/scale, native menu passthrough, invisible live IME, exact Safari keyboard resize/restore, safe multi-touch native fallback, mode/setting persistence');
 }
 {
  const desktop=harness({touch:0,coarse:false,ua:'X11 Linux'});assert(!desktop.d.horizon_mobile_enabled());assert(desktop.poll().empty);assert.equal(desktop.body.children.length,1);assert.equal(desktop.canvas.style.touchAction,'pan-x');assert(!desktop.pointer('pointerdown',1,355,150,{pointerType:'mouse'}).immediate);
