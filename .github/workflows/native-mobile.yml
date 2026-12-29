@@ -1,4 +1,4 @@
-name: Build Horizon native mobile GUI
+name: Build Horizon size-optimized mobile GUI
 on:
   workflow_dispatch:
   push:
@@ -19,6 +19,9 @@ jobs:
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "z"
+      CARGO_PROFILE_RELEASE_LTO: "thin"
+      CARGO_PROFILE_RELEASE_PANIC: "abort"
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       PIN: fa6cf5bea3e05e04cb47564cb4894162a5980e2a
       NIGHTLY: nightly-2026-10-14
@@ -280,13 +283,13 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             ~/.cargo/git/db
-            target/wasm32-unknown-unknown/fast/deps
-            target/wasm32-unknown-unknown/fast/.fingerprint
-            target/wasm32-unknown-unknown/fast/build
-            target/fast/deps
-            target/fast/.fingerprint
-            target/fast/build
-          key: horizon-wasm-v1-${{ runner.os }}-${{ hashFiles('upstream/Cargo.lock') }}-nightly-2026-10-14
+            target/wasm32-unknown-unknown/release/deps
+            target/wasm32-unknown-unknown/release/.fingerprint
+            target/wasm32-unknown-unknown/release/build
+            target/release/deps
+            target/release/.fingerprint
+            target/release/build
+          key: horizon-wasm-size-v1-${{ runner.os }}-${{ hashFiles('upstream/Cargo.lock') }}-nightly-2026-10-14
       - name: Test dynamic resolution timing, recovery and floor
         run: |
           cd upstream
@@ -321,7 +324,7 @@ jobs:
           free -h
           df -h .
           wasm-bindgen --version
-          PROFILE=fast BUNDLE=0 WASM_OPT=0 DIST="$RUNNER_TEMP/horizon-client-build" bash web/build.sh
+          PROFILE=release BUNDLE=0 WASM_OPT=0 DIST="$RUNNER_TEMP/horizon-client-build" bash web/build.sh
           test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client_bg.wasm"
           test -s "$RUNNER_TEMP/horizon-client-build/pkg/horizon-client.js"
           python3 - <<'PY'
@@ -337,6 +340,20 @@ jobs:
           p.write_text(s.replace(anchor,replacement,1))
           PY
           du -sh "$RUNNER_TEMP/horizon-client-build/pkg"
+      - name: Try additional Binaryen size optimization
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y binaryen || true
+          wasm="$RUNNER_TEMP/horizon-client-build/pkg/horizon-client_bg.wasm"
+          cp "$wasm" "$wasm.rust"
+          if command -v wasm-opt >/dev/null; then
+            if timeout 720 wasm-opt -Oz --all-features --strip-debug --strip-producers "$wasm" -o "$wasm.opt" && test -s "$wasm.opt" && test "$(stat -c%s "$wasm.opt")" -lt "$(stat -c%s "$wasm")" && node -e 'if(!WebAssembly.validate(require("fs").readFileSync(process.argv[1])))process.exit(1)' "$wasm.opt"; then
+              mv "$wasm.opt" "$wasm"
+            else
+              rm -f "$wasm.opt" "$wasm.rust"
+              echo "Keeping size-optimized Rust module."
+            fi
+          fi
+          ls -l "$wasm"
       - name: Package compiler output only
         run: |
           mkdir -p output
@@ -345,7 +362,7 @@ jobs:
           git -C upstream rev-parse HEAD > output/UPSTREAM_COMMIT
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-vanilla-mobile-26.3
+          name: horizon-vanilla-size-26.3
           path: output/
           retention-days: 7
           if-no-files-found: error
