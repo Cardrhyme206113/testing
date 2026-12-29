@@ -319,7 +319,7 @@ jobs:
       - name: Validate compact Shallows Mobile against pinned shader API
         run: |
           base64 -d shallows-mobile.hshader.b64 > "$RUNNER_TEMP/shallows-mobile-0.3.52.hshader"
-          echo "e4a362109128ad66d84c620796e941b6eb116360a6986347f9cc463720b98996  $RUNNER_TEMP/shallows-mobile-0.3.52.hshader" | sha256sum -c -
+          echo "22bd05855fb4407bd4ebd2e28f394be6d2ef309bc63aa6e3d1b6e108fe3d745a  $RUNNER_TEMP/shallows-mobile-0.3.52.hshader" | sha256sum -c -
           cd upstream
           cargo +"$NIGHTLY" run -p horizon-shader-api --bin horizon-shader --locked -- check "$RUNNER_TEMP/shallows-mobile-0.3.52.hshader"
       - name: Test real zoom arithmetic from patched source
