@@ -1,4 +1,4 @@
-name: Build Horizon size-optimized mobile GUI
+name: Build Horizon native Java touch HUD
 on:
   workflow_dispatch:
   push:
@@ -9,6 +9,9 @@ on:
       - 'mobile-menu-touch-fix.patch'
       - 'touch-overhaul.py'
       - 'touch-overhaul.test.cjs'
+      - 'native-touch-implementation.py'
+      - 'native-touch.test.cjs'
+      - 'native-touch-geometry-test.py'
 permissions:
   contents: read
 concurrency:
@@ -274,6 +277,10 @@ jobs:
         run: |
           python3 touch-overhaul.py upstream
           node touch-overhaul.test.cjs upstream/crates/horizon-os/src/web.rs
+      - name: Install native Java-style touch HUD and test browser input bridge
+        run: |
+          python3 native-touch-implementation.py upstream
+          node native-touch.test.cjs upstream
       - name: Install pinned Rust and bindgen
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
@@ -282,6 +289,8 @@ jobs:
           echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  $RUNNER_TEMP/bindgen.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP/bindgen" --strip-components=1
           echo "$RUNNER_TEMP/bindgen" >> "$GITHUB_PATH"
+      - name: Test production native HUD geometry in isolation
+        run: python3 native-touch-geometry-test.py upstream
       - name: Restore dependency cache
         uses: actions/cache@v4
         with:
@@ -368,7 +377,7 @@ jobs:
           git -C upstream rev-parse HEAD > output/UPSTREAM_COMMIT
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-touch-26.3
+          name: horizon-native-touch-26.3
           path: output/
           retention-days: 7
           if-no-files-found: error
