@@ -1,0 +1,422 @@
+--- a/crates/horizon-client-core/src/lang.rs
++++ b/crates/horizon-client-core/src/lang.rs
+@@ -138,6 +138,20 @@
+             .strip_suffix(".json")?;
+         let (file, swiss) = bundled_code(code);
+         let path = format!("assets/horizon/lang/{file}.json");
++        #[cfg(target_arch = "wasm32")]
++        let body = match path.as_str() {
++            "assets/horizon/lang/en_us.json" => include_str!("../../horizon-client/assets/horizon/lang/en_us.json"),
++            "assets/horizon/lang/tr_tr.json" => include_str!("../../horizon-client/assets/horizon/lang/tr_tr.json"),
++            _ => {
++                let root = std::path::Path::new(".local/horizon-client/26.3");
++                let bytes = horizon_os::fs::read(root.join(&path)).ok()?;
++                if swiss {
++                    return Some(String::from_utf8_lossy(&bytes).replace('ß', "ss").into_bytes());
++                }
++                return Some(bytes);
++            }
++        };
++        #[cfg(not(target_arch = "wasm32"))]
+         let body = match path.as_str() {
+             "assets/horizon/lang/en_us.json" => {
+                 include_str!("../../horizon-client/assets/horizon/lang/en_us.json")
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -1168,6 +1168,14 @@
+     /// (`dynamic_texture_page`) only when `mod_image` says a client mod is
+     /// loaded, native or wasm: the slot costs 4 MiB of pixels and the page 8.5,
+     /// so a game without mods holds none of them.
++    /// The incremental web title has no block, item or world textures yet.
++    /// Pack the real GUI and fonts using the same atlas implementation.
++    pub fn build_startup(root: &ResourceSource) -> Result<Self> {
++        let mut atlas = Self::pack(root, root, &["gui", "font", "misc", "entity/player"], false, false)?;
++        pack_text::load_shaders(&mut atlas, root, root);
++        Ok(atlas)
++    }
++
+     pub fn build_over_with_image(
+         root: &ResourceSource,
+         defaults: &ResourceSource,
+@@ -1804,6 +1812,20 @@
+                 })
+                 .collect();
+             images.push((MISSING_SPRITE.into(), 16, 16, missing));
++        }
++        if !full && folders.contains(&"gui") {
++            // Reserve only the text, saved-world, pack and profile images
++            // that the native startup menu can draw.
++            images.push(("horizon/ui-text".into(), 2048, 1024, Vec::new()));
++            for i in 0..SKIN_SLOTS {
++                images.push((format!("horizon/skin{i}"), 64, 64, Vec::new()));
++            }
++            for i in 0..WORLD_ICON_SLOTS {
++                images.push((format!("horizon/world-icon{i}"), 64, 64, Vec::new()));
++            }
++            for i in 0..PACK_ICON_SLOTS {
++                images.push((format!("horizon/pack-icon{i}"), PACK_ICON_SIZE, PACK_ICON_SIZE, Vec::new()));
++            }
+         }
+         // Blurred sprites are sampled linearly in the atlas (screen.wgsl): a
+         // border wrapped from their own edges keeps the filter off their
+--- a/crates/horizon-client/src/game/runtime/resource_tables.rs
++++ b/crates/horizon-client/src/game/runtime/resource_tables.rs
+@@ -176,6 +176,14 @@
+                 panorama: Arc::new(panorama),
+                 splashes: Arc::from(""),
+             })
++        })
++    }
++    /// Small real native title atlas, before the world pack is installed.
++    pub fn load_startup(root: &horizon_assets::resource_source::ResourceSource) -> Result<Self> {
++        Ok(Self {
++            atlas: HudAtlas::build_startup(root)?,
++            panorama: Arc::new(horizon_client::gfx::panorama::Faces::load(root, root)),
++            splashes: Arc::from(""),
+         })
+     }
+     /// The title's splash pool from `stack` (`horizon_client::splashes::pool`).
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -12956,6 +12956,78 @@
+ 
+ pub use launch_api::{UsageError, exit_code};
+ 
++pub(super) fn web_resource_stage_pending(root: &std::path::Path) -> bool {
++    cfg!(target_arch = "wasm32")
++        && horizon_os::fs::metadata(root.join("horizon-web-early.flag")).is_ok()
++        && !horizon_os::fs::metadata(root.join("horizon-web-ready.flag")).is_ok()
++}
++
++pub(super) fn configure_startup_mods(
++    options: &mut Options,
++    early_settings: &Settings,
++    vanilla_root: &std::path::Path,
++) -> Result<()> {
++    options
++        .mods
++        .capture_code_switches(&early_settings.mods.disabled);
++    options.mods.select(
++        &horizon_os::env::current_dir()?,
++        &early_settings.mods.enabled,
++    );
++    let mod_phase = mod_api::__private::PhaseOwner::new(mod_api::__private::ModPhase::Packages);
++    api_values::install_packages(options.mods.native.packages(), &options.mods.selected)?;
++    mods::install_registration_data(vanilla_root)?;
++    {
++        use mod_api::__private::game::RegistrationContextNew;
++        let context = mod_api::RegistrationContext::new();
++        let inventory: Vec<_> = context.mods().iter().cloned().collect();
++        crate::entry::initialize_code(&inventory);
++    }
++    horizon_engine_slots::seal().expect("engine registration seals once at startup");
++    mod_phase.advance(mod_api::__private::ModPhase::Registration)?;
++    crate::game::part_admission::admit_parts(mod_api::__private::mods())?;
++    // The structure types those mods registered, handed to the engine before
++    // any world opens, as its StructureRegistry reads them.
++    if horizon_world::worldgen::structure::mod_types::install_mod_structure_types(
++        native_structure_types::installed_structure_types(),
++    )
++    .is_err()
++    {
++        log::warn!("Mod structure types already installed; keeping the first table");
++    }
++    // The levels they registered, below the data packs of every world opened.
++    if horizon_world::worldgen::overrides::install_mod_dimensions(
++        native_dimensions::installed_dimensions(),
++    )
++    .is_err()
++    {
++        log::warn!("Mod dimensions already installed; keeping the first table");
++    }
++    // Their chunk generators and biome sources, which those levels' and the packs' stems name,
++    // and density function types, which the packs' density JSON names, and feature types, which
++    // the packs' features name.
++    native_chunk_generator::install();
++    native_biome_source::install();
++    native_density_function::install();
++    native_feature_types::install();
++    mods::register_components(vanilla_root)?;
++    mods::register_standalone_models(options.execution_role);
++    mods::register_layer_definitions(options.execution_role, vanilla_root);
++    mods::register_debug_entries(options.execution_role);
++    mods::register_gui_layers(options.execution_role);
++    mods::register_map_decoration_types();
++    mods::register_range_select_item_model_properties(options.execution_role);
++    mods::register_select_item_model_properties(options.execution_role);
++    mods::register_resource_sources(options.execution_role);
++    mods::register_enchantment_damage_effects();
++    mods::register_client_presentations(options.execution_role);
++    mods::register_meshing(options.execution_role);
++    mods::register_particles(options.execution_role);
++    mods::freeze_declarations()?;
++    mod_phase.advance(mod_api::__private::ModPhase::Setup)?;
++    Ok(())
++}
++
+ pub(crate) fn run_with(
+     options: Options,
+     native: horizon_mod_package::runtime::Runtime,
+@@ -13047,64 +13119,11 @@
+         early_settings.horizon.watchdog_api = Some(api);
+         early_settings.horizon.watchdog_driver = None;
+     }
+-    options
+-        .mods
+-        .capture_code_switches(&early_settings.mods.disabled);
+-    options.mods.select(
+-        &horizon_os::env::current_dir()?,
+-        &early_settings.mods.enabled,
+-    );
+-    let mod_phase = mod_api::__private::PhaseOwner::new(mod_api::__private::ModPhase::Packages);
+-    api_values::install_packages(options.mods.native.packages(), &options.mods.selected)?;
+-    mods::install_registration_data(&vanilla_root)?;
+-    {
+-        use mod_api::__private::game::RegistrationContextNew;
+-        let context = mod_api::RegistrationContext::new();
+-        let inventory: Vec<_> = context.mods().iter().cloned().collect();
+-        crate::entry::initialize_code(&inventory);
+-    }
+-    horizon_engine_slots::seal().expect("engine registration seals once at startup");
+-    mod_phase.advance(mod_api::__private::ModPhase::Registration)?;
+-    crate::game::part_admission::admit_parts(mod_api::__private::mods())?;
+-    // The structure types those mods registered, handed to the engine before
+-    // any world opens, as its StructureRegistry reads them.
+-    if horizon_world::worldgen::structure::mod_types::install_mod_structure_types(
+-        native_structure_types::installed_structure_types(),
+-    )
+-    .is_err()
+-    {
+-        log::warn!("Mod structure types already installed; keeping the first table");
+-    }
+-    // The levels they registered, below the data packs of every world opened.
+-    if horizon_world::worldgen::overrides::install_mod_dimensions(
+-        native_dimensions::installed_dimensions(),
+-    )
+-    .is_err()
+-    {
+-        log::warn!("Mod dimensions already installed; keeping the first table");
+-    }
+-    // Their chunk generators and biome sources, which those levels' and the packs' stems name,
+-    // and density function types, which the packs' density JSON names, and feature types, which
+-    // the packs' features name.
+-    native_chunk_generator::install();
+-    native_biome_source::install();
+-    native_density_function::install();
+-    native_feature_types::install();
+-    mods::register_components(&vanilla_root)?;
+-    mods::register_standalone_models(options.execution_role);
+-    mods::register_layer_definitions(options.execution_role, &vanilla_root);
+-    mods::register_debug_entries(options.execution_role);
+-    mods::register_gui_layers(options.execution_role);
+-    mods::register_map_decoration_types();
+-    mods::register_range_select_item_model_properties(options.execution_role);
+-    mods::register_select_item_model_properties(options.execution_role);
+-    mods::register_resource_sources(options.execution_role);
+-    mods::register_enchantment_damage_effects();
+-    mods::register_client_presentations(options.execution_role);
+-    mods::register_meshing(options.execution_role);
+-    mods::register_particles(options.execution_role);
+-    mods::freeze_declarations()?;
+-    mod_phase.advance(mod_api::__private::ModPhase::Setup)?;
++    let staged_bootstrap = web_resource_stage_pending(&vanilla_root)
++        && !synchronous_startup(&options);
++    if !staged_bootstrap {
++        configure_startup_mods(&mut options, &early_settings, &vanilla_root)?;
++    }
+     // Only the caches: before the start's own marks in options.txt, so the player's first
+     // launch still is one.
+     if options.prepare_caches {
+@@ -13153,7 +13172,7 @@
+     horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);
+     Behaviours::set_cache_dir(cache_dir);
+     if !synchronous_startup(&options) {
+-        return run_loading(options, early_settings, vanilla_root, None, started);
++        return run_loading(options, early_settings, vanilla_root, None, started, staged_bootstrap);
+     }
+     let mut pack_error = None;
+     let selected_root = packs::startup_root(
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -72,6 +72,7 @@
+     pub(super) loaded: Option<std::result::Result<Loaded, String>>,
+     /// The loader's `Done` arrived: its channel closing afterwards is expected.
+     pub(super) delivered: bool,
++    pub(super) staged_bootstrap: bool,
+     pub(super) handle: Option<JoinHandle<()>>,
+     pub(super) shown: bool,
+     /// When the menu bundle arrived (`set_ui`), and whether a title frame with
+--- a/crates/horizon-client/src/game/runtime/resource_loader.rs
++++ b/crates/horizon-client/src/game/runtime/resource_loader.rs
+@@ -189,6 +189,7 @@
+ /// ready, then the core bundle with a handle to the rest worker.
+ pub(super) enum LoaderMsg {
+     Ui(UiResources, PathBuf),
++    Early(UiResources, PathBuf),
+     Done(std::result::Result<Loaded, String>),
+ }
+ 
+@@ -266,19 +267,24 @@
+     vanilla_root: PathBuf,
+     pack_error: Option<String>,
+     started: Instant,
++    staged_bootstrap: bool,
+ ) -> Result<()> {
+     let progress = Progress::new();
+     // The loading screen's renderer opens beside the loader: its block textures are planned
+     // for that GPU's sprite arrays.
+     horizon_client::gfx::expect_adapter();
+-    let (receiver, loader) = startup_menu::spawn_loader(
+-        &options,
+-        &settings,
+-        mods::LoadRole::startup(options.execution_role),
+-        &vanilla_root,
+-        started,
+-        &progress,
+-    )?;
++    let (receiver, loader) = if staged_bootstrap {
++        startup_menu::spawn_early_menu_loader(&vanilla_root, &settings)?
++    } else {
++        startup_menu::spawn_loader(
++            &options,
++            &settings,
++            mods::LoadRole::startup(options.execution_role),
++            &vanilla_root,
++            started,
++            &progress,
++        )?
++    };
+     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
+     let loading = Loading {
+         window: None,
+@@ -297,6 +303,7 @@
+         receiver,
+         loaded: None,
+         delivered: false,
++        staged_bootstrap,
+         handle: Some(loader),
+         shown: false,
+         ui_at: None,
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -402,6 +402,32 @@
+         .copied()
+         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+         .unwrap_or("Box<dyn Any>")
++}
++
++/// The native title needs only its early assets. The full loader is not
++/// started until the browser has installed the remaining validated bytes.
++pub(super) fn spawn_early_menu_loader(
++    root: &std::path::Path,
++    settings: &Settings,
++) -> Result<(Receiver<LoaderMsg>, JoinHandle<()>)> {
++    let (sender, receiver) = std::sync::mpsc::channel();
++    let root = root.to_path_buf();
++    let skip = settings.extras.skip_modded_splashes_if_vanilla_modified;
++    let handle = horizon_guest_stack::builder()
++        .name("early-menu-loader".into())
++        .spawn(move || {
++            let source = horizon_assets::resource_source::ResourceSource::directory(root.clone());
++            match UiResources::load_startup(&source) {
++                Ok(gui) => {
++                    let gui = gui.with_splashes(&source, &root, skip);
++                    let _ = sender.send(LoaderMsg::Early(gui, root));
++                }
++                Err(error) => {
++                    let _ = sender.send(LoaderMsg::Done(Err(error.to_string())));
++                }
++            }
++        })?;
++    Ok((receiver, handle))
+ }
+ 
+ /// Each generation has its own channel and progress. Pack changes wait for the
+@@ -467,6 +493,11 @@
+             loop {
+                 match self.receiver.try_recv() {
+                     Ok(LoaderMsg::Ui(gui, root)) => self.set_ui(gui, root),
++                    Ok(LoaderMsg::Early(gui, root)) => {
++                        self.set_ui(gui, root);
++                        self.delivered = true;
++                        break;
++                    }
+                     Ok(LoaderMsg::Done(result)) => {
+                         self.loaded = Some(result);
+                         self.delivered = true;
+@@ -486,6 +517,41 @@
+                     }
+                 }
+             }
++        }
++        if self.staged_bootstrap {
++            // Stay in the same actual StartupMenu (including selected screen,
++            // options and any queued world entry) during the remaining download.
++            // Registration is main-thread-owned and runs once, at this boundary.
++            if self.loaded.is_some() {
++                return Ok(());
++            }
++            if self.delivered
++                && self.handle.as_ref().is_some_and(|handle| handle.is_finished())
++                && !super::web_resource_stage_pending(&self.vanilla_root)
++            {
++                if let Some(handle) = self.handle.take() {
++                    handle.join().map_err(|payload| {
++                        format!("early menu loader panicked: {}", panic_text(payload.as_ref()))
++                    })?;
++                }
++                let options = self.options.as_mut().ok_or("loading already finished")?;
++                super::configure_startup_mods(options, &self.settings, &self.vanilla_root)?;
++                self.progress = Progress::new();
++                let (receiver, handle) = spawn_loader(
++                    options,
++                    &self.settings,
++                    mods::LoadRole::startup(options.execution_role),
++                    &self.vanilla_root,
++                    self.started,
++                    &self.progress,
++                )?;
++                self.receiver = receiver;
++                self.handle = Some(handle);
++                self.delivered = false;
++                self.staged_bootstrap = false;
++                self.menu.reload_packs = false;
++            }
++            return Ok(());
+         }
+         self.drive_menu_mod_browser();
+         self.restart_menu_resources()
+@@ -1431,7 +1497,7 @@
+                 .draw_overlays(batch, &gui.atlas, self.menu.cursor);
+         } else if let Some(title) = &mut self.menu.title {
+             let mut claimed = false;
+-            Game::native_startup_title_claim(&mut claimed);
++            if !self.staged_bootstrap { Game::native_startup_title_claim(&mut claimed); }
+             if claimed {
+                 // Black over the frame's panorama, as the boot screen: the mod's title
+                 // comes up on the game's first frame.
+@@ -1768,6 +1834,7 @@
+             receiver,
+             loaded: None,
+             delivered: false,
++            staged_bootstrap: false,
+             handle: None,
+             shown: false,
+             ui_at: None,
+--- a/crates/horizon-client/src/title.rs
++++ b/crates/horizon-client/src/title.rs
+@@ -1078,6 +1078,14 @@
+         self.scroll.set(crate::ui::Scroll::default());
+         let worlds = list_worlds(&self.saves);
+         self.create_return_to_main = worlds.is_empty();
++        if worlds.is_empty()
++            && cfg!(target_arch = "wasm32")
++            && horizon_os::fs::metadata(self.resources.join("horizon-web-early.flag")).is_ok()
++            && !horizon_os::fs::metadata(self.resources.join("horizon-web-ready.flag")).is_ok()
++        {
++            self.preparing = true;
++            return;
++        }
+         self.set_mode(if worlds.is_empty() {
+             self.new_world()
+         } else {
