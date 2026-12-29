@@ -7,6 +7,8 @@ on:
       - '.github/workflows/native-mobile.yml'
       - 'native-mobile.patch'
       - 'mobile-menu-touch-fix.patch'
+      - 'touch-overhaul.py'
+      - 'touch-overhaul.test.cjs'
 permissions:
   contents: read
 concurrency:
@@ -268,6 +270,10 @@ jobs:
            s=p.read_text(); assert not re.search(r'voice_ui|voice_menu|voice_return_to_game|voice_open\(|toggle_voice\(|horizon_voice_|horizonVoice|Hold to talk|hv-talk',s),p
           print('Removed native voice modules, keys, menus, HUD, state, and Web bindings. Mobile fullscreen retained.')
           PY
+      - name: Integrate and test modern touch controls
+        run: |
+          python3 touch-overhaul.py upstream
+          node touch-overhaul.test.cjs upstream/crates/horizon-os/src/web.rs
       - name: Install pinned Rust and bindgen
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
@@ -362,7 +368,7 @@ jobs:
           git -C upstream rev-parse HEAD > output/UPSTREAM_COMMIT
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-vanilla-size-26.3
+          name: horizon-touch-26.3
           path: output/
           retention-days: 7
           if-no-files-found: error
